@@ -100,7 +100,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      # The push step authenticates with the workflow's OIDC token, so no API key secret is needed.
+      # Push and compare authenticate with the workflow's OIDC token, so no API key secret is needed.
       id-token: write
     env:
       RUSTC_WRAPPER: sccache
@@ -116,27 +116,46 @@ jobs:
         with:
           toolchain: stable
 
+      # Registry only, no target directory: criterion keeps its results under target/criterion, which rafn bench reads,
+      # so a restored one would put an earlier run's numbers into this run's snapshot. sccache keeps the build fast.
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-targets: false
 
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Run benchmarks
         uses: voron-software/rafn@07646ee17a6ccdf0c36ed001b68698b9262c4ca1 # fix(action): install via taiki-e/install-action
+        env:
+          # A pull request's checkout is a detached merge commit, which has no branch for rafn to detect.
+          RAFN_BRANCH: ${{ github.head_ref || github.ref_name }}
         with:
           command: bench
           args: --no-fail -- --workspace --no-fail-fast
 
-      # Only main's results are pushed: they are the history that later commits are compared against, and a pull request's
-      # numbers would mix unmerged code into it. The variable names the Rafn API to push to; without it there is nowhere to
-      # push, so the step is skipped rather than failing.
+      # Rafn's backend is the only store of earlier results: nothing from a previous run is restored here, so every number
+      # pushed was measured in this job. Pull requests from forks get no OIDC token, so they stop at the bench. Skipped
+      # where the RAFN_API_URL variable, which names the API, is not set.
       - name: Push benchmark results
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.RAFN_API_URL != ''
+        if: vars.RAFN_API_URL != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: voron-software/rafn@07646ee17a6ccdf0c36ed001b68698b9262c4ca1 # fix(action): install via taiki-e/install-action
         env:
           RAFN_BACKEND__CLOUD__API_URL: ${{ vars.RAFN_API_URL }}
         with:
           command: push
+
+      # Through the API, against the results main's run pushed for the pull request's base. Reports and does not gate: a
+      # base main has no results for yet fails this step, not the run.
+      - name: Compare with the base
+        if: vars.RAFN_API_URL != '' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        uses: voron-software/rafn@07646ee17a6ccdf0c36ed001b68698b9262c4ca1 # fix(action): install via taiki-e/install-action
+        env:
+          RAFN_BACKEND__CLOUD__API_URL: ${{ vars.RAFN_API_URL }}
+        with:
+          command: compare
+          args: --base ${{ github.event.pull_request.base.sha }} --head ${{ github.sha }}
 
   msrv:
     name: MSRV (1.97)
