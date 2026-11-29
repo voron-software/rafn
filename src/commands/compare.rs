@@ -4,21 +4,22 @@
 //! local store. With `[backend] type = "cloud"` (default) the rafn cloud
 //! service is queried.
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use clap::Args;
 use tracing::info;
 
 use crate::comparison::{self, Report};
 use crate::config::{BackendType, Config, EffectiveConfig, RepoConfig};
+use crate::git;
 use crate::store::{self, Backend, RemoteBackend, SelectedBackend};
 
 #[derive(Args, Debug)]
 pub struct CompareCommand {
-    /// Base commit SHA
+    /// Base commit: a SHA, abbreviated hash, branch, tag or other commit-ish
     #[arg(long)]
     base: String,
 
-    /// Head commit SHA
+    /// Head commit: a SHA, abbreviated hash, branch, tag or other commit-ish
     #[arg(long)]
     head: String,
 
@@ -51,6 +52,10 @@ impl CompareCommand {
         let effective = EffectiveConfig::resolve(&repo_config, &user_config);
         let threshold_pct = threshold.unwrap_or(effective.bench_threshold);
         comparison::validate_threshold_pct(threshold_pct)?;
+        // Resolved before anything else so a typo fails without a network
+        // round trip, and because both backends key snapshots by full SHA.
+        let base = git::resolve_commit(&base).context("Invalid --base")?;
+        let head = git::resolve_commit(&head).context("Invalid --head")?;
 
         let backend = match effective.backend_type {
             BackendType::Local => SelectedBackend::Local(store::local_backend(&repo_config)),
@@ -63,7 +68,9 @@ impl CompareCommand {
             info!("Comparing commits: base={base}, head={head}");
         }
 
-        let report = backend.compare_commits(&base, &head, threshold_pct).await?;
+        let report = backend
+            .compare_commits(base.as_str(), head.as_str(), threshold_pct)
+            .await?;
 
         output_report(format, &report)
     }
