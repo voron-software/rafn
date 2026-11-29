@@ -128,8 +128,8 @@ jobs:
           args: --no-fail -- --workspace --no-fail-fast
 
       # Only main's results are pushed: they are the history that later commits are compared against, and a pull request's
-      # numbers would mix unmerged code into it. Skipped while the RAFN_API_URL variable is unset, so the job stays green
-      # until a Rafn API exists to receive them.
+      # numbers would mix unmerged code into it. The variable names the Rafn API to push to; without it there is nowhere to
+      # push, so the step is skipped rather than failing.
       - name: Push benchmark results
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.RAFN_API_URL != ''
         uses: voron-software/rafn@07646ee17a6ccdf0c36ed001b68698b9262c4ca1 # fix(action): install via taiki-e/install-action
