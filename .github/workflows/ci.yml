@@ -100,6 +100,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      # The push step authenticates with the workflow's OIDC token, so no API key secret is needed.
+      id-token: write
     env:
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
@@ -124,6 +126,17 @@ jobs:
         with:
           command: bench
           args: --no-fail -- --workspace --no-fail-fast
+
+      # Only main's results are pushed: they are the history that later commits are compared against, and a pull request's
+      # numbers would mix unmerged code into it. Skipped while the RAFN_API_URL variable is unset, so the job stays green
+      # until a Rafn API exists to receive them.
+      - name: Push benchmark results
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.RAFN_API_URL != ''
+        uses: voron-software/rafn@07646ee17a6ccdf0c36ed001b68698b9262c4ca1 # fix(action): install via taiki-e/install-action
+        env:
+          RAFN_BACKEND__CLOUD__API_URL: ${{ vars.RAFN_API_URL }}
+        with:
+          command: push
 
   msrv:
     name: MSRV (1.97)
