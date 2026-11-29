@@ -13,7 +13,8 @@ use crate::store;
 
 #[derive(Args, Debug)]
 pub struct PushCommand {
-    /// Commit SHA to push (auto-detected from git if not specified).
+    /// Commit to push: a SHA, abbreviated hash, branch, tag or other
+    /// commit-ish (auto-detected from git if not specified).
     /// Push all stored snapshots with --all.
     #[arg(long, env = "RAFN_COMMIT")]
     commit: Option<String>,
@@ -55,13 +56,13 @@ impl PushCommand {
                 .map(|(commit, _)| commit)
                 .collect()
         } else {
-            let commit = self
-                .commit
-                .or_else(|| git::detect_git_info().commit_sha)
-                .ok_or_else(|| {
+            let commit = match self.commit {
+                Some(rev) => git::resolve_commit(&rev)?,
+                None => git::detect_git_info().commit_sha.ok_or_else(|| {
                     anyhow::anyhow!("Could not detect commit SHA. Use --commit or set RAFN_COMMIT")
-                })?;
-            vec![commit]
+                })?,
+            };
+            vec![commit.to_string()]
         };
 
         if commits.is_empty() {

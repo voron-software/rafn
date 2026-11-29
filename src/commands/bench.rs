@@ -15,7 +15,8 @@ use crate::{comparison, discovery, framework, git, ingest, runner, store};
 
 #[derive(Args, Debug)]
 pub struct BenchCommand {
-    /// Commit SHA (auto-detected from git if not specified)
+    /// Commit: a SHA, abbreviated hash, branch, tag or other commit-ish
+    /// (auto-detected from git if not specified)
     #[arg(long, env = "RAFN_COMMIT")]
     commit: Option<String>,
 
@@ -84,7 +85,7 @@ impl BenchCommand {
         info!("Found {} benchmark result(s)", discovered.len());
 
         let (commit, branch) = git::GitInfo::resolve(self.commit, self.branch);
-        let commit = commit?;
+        let commit = commit?.to_string();
         let run_uuid = Uuid::new_v4().to_string();
         let run_started_at = timestamp_now();
 

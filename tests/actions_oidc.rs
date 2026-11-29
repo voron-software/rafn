@@ -103,6 +103,9 @@ impl Drop for TokenServer {
     }
 }
 
+/// Taken as given, so it needs no git repository around the project.
+const FULL_SHA: &str = "3aa1aaeb3bda42cee1be288ae596b3b6c5e2d98a";
+
 /// A project directory with a `rafn.toml` and a home that holds no user config.
 struct Project {
     dir: TempDir,
@@ -220,7 +223,7 @@ fn dry_run_push_never_requests_a_token() -> Result<()> {
     let url = server.url();
 
     let output = project.rafn(
-        &["push", "--dry-run", "--commit", "abc123"],
+        &["push", "--dry-run", "--commit", FULL_SHA],
         &[
             ("GITHUB_ACTIONS", "true"),
             ("ACTIONS_ID_TOKEN_REQUEST_URL", &url),
@@ -237,7 +240,7 @@ fn dry_run_push_never_requests_a_token() -> Result<()> {
 fn dry_run_push_needs_no_credential_at_all() -> Result<()> {
     let project = Project::new("cloud")?;
 
-    let output = project.rafn(&["push", "--dry-run", "--commit", "abc123"], &[])?;
+    let output = project.rafn(&["push", "--dry-run", "--commit", FULL_SHA], &[])?;
 
     assert!(output.status.success(), "{}", stderr(&output));
     Ok(())

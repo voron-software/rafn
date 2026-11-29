@@ -1,6 +1,7 @@
 //! Git repository detection utilities.
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
+use std::fmt;
 use std::path::PathBuf;
 use std::process::Command;
 use url::Url;
@@ -11,22 +12,26 @@ use crate::config::RepositoryRef;
 #[derive(Debug)]
 pub struct GitInfo {
     pub repository: Option<RepositoryRef>,
-    pub commit_sha: Option<String>,
+    pub commit_sha: Option<CommitSha>,
     pub branch: Option<String>,
 }
 
 impl GitInfo {
     /// Merge CLI-provided overrides with autodetected git info.
-    /// Returns resolved (commit, branch) with an error for a missing commit.
+    /// Returns resolved (commit, branch) with an error for a missing commit or
+    /// an override that does not name a commit.
     pub fn resolve(
         commit: Option<String>,
         branch: Option<String>,
-    ) -> (Result<String>, Option<String>) {
+    ) -> (Result<CommitSha>, Option<String>) {
         let git_info = detect_git_info();
 
-        let commit_sha = commit
-            .or(git_info.commit_sha)
-            .context("Could not detect commit. Use --commit or set RAFN_COMMIT");
+        let commit_sha = match commit {
+            Some(rev) => resolve_commit(&rev),
+            None => git_info
+                .commit_sha
+                .context("Could not detect commit. Use --commit or set RAFN_COMMIT"),
+        };
         let branch_resolved = branch.or(git_info.branch);
 
         (commit_sha, branch_resolved)
@@ -58,14 +63,72 @@ pub fn detect_repository() -> Option<RepositoryRef> {
     extract_repo_from_url(&url)
 }
 
-fn detect_commit_sha() -> Option<String> {
+/// A commit's full object name: 40 hex digits (SHA-1) or 64 (SHA-256),
+/// lowercase as git prints it. The service keys results by this exact form,
+/// so an abbreviated hash or a ref name never reaches it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CommitSha(String);
+
+impl CommitSha {
+    /// `Some` only for a full-length hex object name.
+    pub fn parse(s: &str) -> Option<Self> {
+        let full_length = matches!(s.len(), 40 | 64);
+        (full_length && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| Self(s.to_ascii_lowercase()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for CommitSha {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Resolve a commit-ish (abbreviated hash, branch, tag, `HEAD~2`, ...) to the
+/// full SHA of the commit it names, using the git repository in the cwd.
+pub fn resolve_commit(rev: &str) -> Result<CommitSha> {
+    resolve_commit_in(rev, None)
+}
+
+/// [`resolve_commit`] against the repository at `dir`, or the cwd for `None`.
+fn resolve_commit_in(rev: &str, dir: Option<&std::path::Path>) -> Result<CommitSha> {
+    // A full SHA is taken as given: CI checkouts are often shallow, so the
+    // commit may be one the local clone never fetched, and some runs happen
+    // outside any git checkout at all.
+    if let Some(sha) = CommitSha::parse(rev) {
+        return Ok(sha);
+    }
+    let mut git = Command::new("git");
+    if let Some(dir) = dir {
+        git.arg("-C").arg(dir);
+    }
+    let output = git
+        .args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
+        .arg(format!("{rev}^{{commit}}"))
+        .output()
+        .with_context(|| format!("Failed to run git to resolve `{rev}` to a commit"))?;
+    ensure!(
+        output.status.success(),
+        "`{rev}` does not name a commit in this git repository. \
+         Pass a full commit SHA, or a ref or abbreviated hash git can resolve here"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    CommitSha::parse(stdout.trim())
+        .with_context(|| format!("git resolved `{rev}` to an unexpected object name"))
+}
+
+fn detect_commit_sha() -> Option<CommitSha> {
     let output = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .output()
         .ok()?;
 
     if output.status.success() {
-        Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        CommitSha::parse(String::from_utf8_lossy(&output.stdout).trim())
     } else {
         None
     }
@@ -130,6 +193,104 @@ fn extract_repo_from_url(url: &str) -> Option<RepositoryRef> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SHA1: &str = "3aa1aaeb3bda42cee1be288ae596b3b6c5e2d98a";
+
+    #[test]
+    fn commit_sha_accepts_full_sha1_and_sha256_names_lowercased() {
+        assert_eq!(
+            CommitSha::parse(&SHA1.to_ascii_uppercase()).map(|s| s.to_string()),
+            Some(SHA1.to_string())
+        );
+        let sha256 = "a".repeat(64);
+        assert_eq!(
+            CommitSha::parse(&sha256).map(|s| s.to_string()),
+            Some(sha256)
+        );
+    }
+
+    #[test]
+    fn commit_sha_rejects_abbreviations_refs_and_non_hex() {
+        for rev in [
+            "",
+            "3aa1aae",
+            &SHA1[..39],
+            &format!("{SHA1}0"),
+            "main",
+            &"g".repeat(40),
+        ] {
+            assert_eq!(CommitSha::parse(rev), None, "{rev:?}");
+        }
+    }
+
+    /// A repository with two commits on `main`, the first tagged `v1`.
+    struct Repo {
+        dir: tempfile::TempDir,
+        first: String,
+        second: String,
+    }
+
+    impl Repo {
+        fn new() -> Result<Self> {
+            let dir = tempfile::TempDir::new()?;
+            let git = |args: &[&str]| -> Result<String> {
+                let output = Command::new("git")
+                    .arg("-C")
+                    .arg(dir.path())
+                    .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+                    .args(args)
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .output()?;
+                ensure!(output.status.success(), "git {args:?} failed");
+                Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+            };
+            git(&["init", "--quiet", "--initial-branch=main"])?;
+            git(&["commit", "--quiet", "--allow-empty", "-m", "first"])?;
+            git(&["tag", "-a", "v1", "-m", "v1"])?;
+            let first = git(&["rev-parse", "HEAD"])?;
+            git(&["commit", "--quiet", "--allow-empty", "-m", "second"])?;
+            let second = git(&["rev-parse", "HEAD"])?;
+            Ok(Self { dir, first, second })
+        }
+
+        fn resolve(&self, rev: &str) -> Result<String> {
+            resolve_commit_in(rev, Some(self.dir.path())).map(|sha| sha.to_string())
+        }
+    }
+
+    #[test]
+    fn resolve_commit_expands_commit_ish_to_the_full_sha() -> Result<()> {
+        let repo = Repo::new()?;
+        assert_eq!(repo.resolve(&repo.second[..7])?, repo.second);
+        assert_eq!(repo.resolve("main")?, repo.second);
+        assert_eq!(repo.resolve("HEAD")?, repo.second);
+        assert_eq!(repo.resolve("HEAD~1")?, repo.first);
+        // An annotated tag names a tag object; the commit it points at is meant.
+        assert_eq!(repo.resolve("v1")?, repo.first);
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_commit_takes_a_full_sha_as_given_even_if_unknown_locally() -> Result<()> {
+        let repo = Repo::new()?;
+        assert_eq!(repo.resolve(SHA1)?, SHA1);
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_commit_rejects_revisions_that_name_no_commit() -> Result<()> {
+        let repo = Repo::new()?;
+        for rev in ["no-such-branch", "", "--all", "HEAD^{tree}"] {
+            let err = repo.resolve(rev).err().map(|e| e.to_string());
+            assert!(
+                err.as_deref()
+                    .is_some_and(|e| e.contains("does not name a commit")),
+                "{rev:?}: {err:?}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn test_extract_repo_ssh() {
