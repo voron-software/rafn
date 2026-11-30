@@ -65,24 +65,19 @@ run_auto() {
   export RAFN_BRANCH="${RAFN_BRANCH:-${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}}"
   [[ -z "${RAFN_BRANCH}" ]] && unset RAFN_BRANCH
 
-  local bench_flags=()
-  [[ "${INPUT_FAIL_ON_REGRESSION:-false}" == "true" ]] || bench_flags+=(--no-fail)
-
-  local bench_rc=0
-  "${RAFN_PATH}" bench "${bench_flags[@]}" -- "${ARGS[@]}" || bench_rc=$?
-  # With --no-fail a non-zero exit is a broken benchmark, not a regression:
-  # there is nothing worth pushing.
-  if (( bench_rc != 0 )) && [[ "${INPUT_FAIL_ON_REGRESSION:-false}" != "true" ]]; then
-    return "${bench_rc}"
-  fi
+  # --no-fail: rafn bench's own regression check compares with the previous
+  # local snapshot, which a CI runner without a snapshot cache never has; the
+  # comparison that matters is compare_with_base. So a non-zero exit here is a
+  # broken run, and set -e stops before anything stale could be pushed.
+  "${RAFN_PATH}" bench --no-fail -- "${ARGS[@]}"
 
   if [[ "${from_fork}" == "true" ]]; then
     notice "Pull request from a fork: GitHub grants it no credential, so results are not pushed or compared."
-    return "${bench_rc}"
+    return 0
   fi
   if ! has_credential; then
     warning "No credential: grant the job 'permissions: id-token: write' (or pass api-key) to push results to Rafn."
-    return "${bench_rc}"
+    return 0
   fi
 
   "${RAFN_PATH}" push
@@ -90,7 +85,6 @@ run_auto() {
   if [[ "${is_pr}" == "true" ]]; then
     compare_with_base
   fi
-  return "${bench_rc}"
 }
 
 # Reports, never fails the step: the base may simply have no results yet (main

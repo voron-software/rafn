@@ -30,12 +30,6 @@ inputs:
     description: Directory to run rafn in, such as a benchmark project within a monorepo.
     required: false
     default: ""
-  fail-on-regression:
-    description: >-
-      With command auto, fail the step when rafn bench finds a regression
-      (results are still pushed). Off by default: shared runners are noisy.
-    required: false
-    default: "false"
   api-url:
     description: The Rafn API URL, exported as RAFN_BACKEND__CLOUD__API_URL when set.
     required: false
@@ -85,7 +79,6 @@ runs:
         INPUT_ARGS: ${{ inputs.args }}
         INPUT_API_KEY: ${{ inputs.api-key }}
         INPUT_API_URL: ${{ inputs.api-url }}
-        INPUT_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
       run: bash "${GITHUB_ACTION_PATH}/action/run.sh" run

@@ -29,7 +29,7 @@ By default (`command: auto`) the action reads the workflow's event:
 | `pull_request` from a fork | `rafn bench` only, because GitHub grants fork pull requests no credential |
 | Any other event, such as `push`, `schedule` or `workflow_dispatch` | `rafn bench`, `rafn push` |
 
-- A regression found by `rafn bench` is reported, not fatal, unless `fail-on-regression: true`. Results are pushed either way.
+- Regressions are reported, never fatal: timings on shared runners are noisy.
 - The comparison never fails the step: the base may have no pushed results yet. Its table goes to the job summary.
 - The branch is taken from the event (`GITHUB_HEAD_REF` or `GITHUB_REF_NAME`), because a pull request's checkout is a detached merge commit. A `RAFN_BRANCH` set by the workflow wins.
 - Without `id-token: write` or an `api-key`, the action benchmarks and warns instead of pushing.
@@ -44,7 +44,6 @@ To run benchmarks only on some pull requests, such as ones with a label, gate th
 | `args` | empty | With `auto`, arguments for the benchmark framework (what follows `--` in `rafn bench`). Otherwise, arguments for the subcommand. Split on whitespace without globbing; quotes are passed through literally. |
 | `version` | the action's release | Crate version to install, such as `0.1.7`, or `latest`. When the action is referenced by a release tag (`@v0.1.7`), that release is installed; a branch or SHA reference installs `latest`. |
 | `working-directory` | the workspace root | Directory to run rafn in, such as `crates/foo` or `benchmarks/app` in a monorepo. |
-| `fail-on-regression` | `false` | With `auto`, fail the step when `rafn bench` finds a regression. |
 | `api-url` | empty | The Rafn API URL, exported as `RAFN_BACKEND__CLOUD__API_URL` when non-empty. |
 | `api-key` | empty | An API key, exported as `RAFN_API_KEY` only when non-empty. See [Authentication](authentication.md). |
 

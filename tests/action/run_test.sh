@@ -98,12 +98,6 @@ invoke FAKE_RC_bench=3
 expect_eq "broken bench: its exit code" "${RC}" "3"
 expect_eq "broken bench: nothing pushed" "${CALLS}" "bench --no-fail -- | branch=main url=<unset> key=<unset>"
 
-invoke INPUT_FAIL_ON_REGRESSION=true FAKE_RC_bench=1
-expect_eq "fail-on-regression: fails the step" "${RC}" "1"
-expect_eq "fail-on-regression: results still pushed" "${CALLS}" \
-"bench -- | branch=main url=<unset> key=<unset>
-push | branch=main url=<unset> key=<unset>"
-
 invoke FAKE_RC_push=4
 expect_eq "push failure: fails the step" "${RC}" "4"
 
