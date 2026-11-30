@@ -23,7 +23,7 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
-      - uses: voron-software/rafn@v0.1.7
+      - uses: voron-software/rafn@v0.2.0
         with:
           command: push
 ```
@@ -34,7 +34,7 @@ To authenticate with an API key instead (for example to use a specific key rathe
 
 ```yaml
 steps:
-  - uses: voron-software/rafn@v0.1.7
+  - uses: voron-software/rafn@v0.2.0
     with:
       command: push
       api-key: ${{ secrets.RAFN_API_KEY }}
