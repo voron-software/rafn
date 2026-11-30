@@ -110,10 +110,10 @@ impl LocalBackend {
 impl Backend for LocalBackend {
     async fn benchmarks_for_commit(&self, commit_sha: &str) -> Result<Vec<BenchmarkSet>> {
         self.load(commit_sha)?.ok_or_else(|| {
-            anyhow::anyhow!(
+            anyhow::Error::new(crate::store::MissingSnapshot(format!(
                 "No local snapshot found for commit '{commit_sha}'. \
                  Run `rafn bench` on that commit first."
-            )
+            )))
         })
     }
 
@@ -165,8 +165,14 @@ impl Backend for LocalBackend {
         head: &str,
         threshold_pct: f64,
     ) -> Result<comparison::Report> {
-        let base_sets = self.benchmarks_for_commit(base).await?;
-        let head_sets = self.benchmarks_for_commit(head).await?;
+        let base_sets = self
+            .benchmarks_for_commit(base)
+            .await
+            .context("Cannot read the base commit")?;
+        let head_sets = self
+            .benchmarks_for_commit(head)
+            .await
+            .context("Cannot read the head commit")?;
 
         Ok(comparison::compare(
             &comparison::flatten_series(&base_sets),
@@ -313,7 +319,16 @@ mod tests {
         let store = LocalBackend::with_root(dir.path());
         store.save("base", &[make_set("foo", 1_000_000.0)])?;
 
-        assert!(store.compare_commits("base", "missing", 5.0).await.is_err());
+        let error = store
+            .compare_commits("base", "missing", 5.0)
+            .await
+            .err()
+            .context("expected an error")?;
+        assert!(
+            error
+                .downcast_ref::<crate::store::MissingSnapshot>()
+                .is_some()
+        );
         Ok(())
     }
 }

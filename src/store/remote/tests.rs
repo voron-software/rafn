@@ -445,6 +445,29 @@ async fn permission_denied_surfaces_the_servers_entitlement_message_on_every_rpc
 }
 
 #[tokio::test]
+async fn compare_of_an_unbenchmarked_commit_is_a_missing_snapshot() -> Result<()> {
+    let server = MockServer::start(Some(Status::not_found(
+        "no benchmark results found for base commit a",
+    )))?;
+
+    let error = reader(&server.url())
+        .await?
+        .compare_commits("a", "b", 5.0)
+        .await
+        .err()
+        .context("compare should fail")?;
+
+    assert!(
+        error
+            .downcast_ref::<crate::store::MissingSnapshot>()
+            .is_some(),
+        "{error:#}"
+    );
+    assert!(error.to_string().contains("base commit a"), "{error:#}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn other_failures_name_the_rpc_and_keep_the_status_in_the_chain() -> Result<()> {
     let server = MockServer::start(Some(Status::internal("ClickHouse is down")))?;
 

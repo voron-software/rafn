@@ -87,8 +87,9 @@ run_auto() {
   fi
 }
 
-# Reports, never fails the step: the base may simply have no results yet (main
-# has not been benchmarked since it was added), and timing noise is not a gate.
+# Reports, never fails the step: timing noise is not a gate. The outcome comes
+# from rafn compare's exit code (0 compared, 3 regressed, 4 no results for a
+# commit), not from its output.
 compare_with_base() {
   local base="${PR_BASE_SHA:-}" head out rc=0
   if [[ -z "${base}" ]]; then
@@ -96,14 +97,24 @@ compare_with_base() {
     return 0
   fi
   head="$(git rev-parse HEAD)"
-  out="$("${RAFN_PATH}" compare --base "${base}" --head "${head}" 2>&1)" || rc=$?
+  out="$("${RAFN_PATH}" compare --base "${base}" --head "${head}" --format markdown)" || rc=$?
   printf '%s\n' "${out}"
-  if (( rc != 0 )); then
-    warning "Comparison with the base ${base} failed (exit ${rc}); it may have no pushed results yet."
-    summary "### Rafn" "" "Comparison with base \`${base}\` failed; it may have no pushed results yet." ""
-    return 0
-  fi
-  summary "### Rafn: \`${head:0:12}\` vs base \`${base:0:12}\`" "" '```' "${out}" '```' ""
+  local title="### Rafn: \`${head:0:12}\` vs base \`${base:0:12}\`"
+  case "${rc}" in
+    0) summary "${title}" "" "${out}" ;;
+    3)
+      warning "Benchmarks regressed against the base ${base}; see the job summary."
+      summary "${title}" "" "${out}"
+      ;;
+    4)
+      notice "The base ${base} has no pushed results yet, so there is nothing to compare with."
+      summary "${title}" "" "The base has no pushed results yet." ""
+      ;;
+    *)
+      warning "Comparison with the base ${base} failed (exit ${rc})."
+      summary "${title}" "" "Comparison failed (exit ${rc}); see the job log." ""
+      ;;
+  esac
 }
 
 main() {

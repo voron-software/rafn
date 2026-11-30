@@ -18,7 +18,7 @@ cat > "${WORK}/rafn" <<'FAKE'
 #!/usr/bin/env bash
 echo "$* | branch=${RAFN_BRANCH-<unset>} url=${RAFN_BACKEND__CLOUD__API_URL-<unset>} key=${RAFN_API_KEY-<unset>}" >> "${FAKE_LOG}"
 var="FAKE_RC_${1}"
-[[ "$1" == compare ]] && echo "compare table"
+[[ "$1" == compare ]] && echo "| compare table |"
 exit "${!var:-0}"
 FAKE
 chmod +x "${WORK}/rafn"
@@ -68,13 +68,25 @@ expect_eq "pr: exit 0" "${RC}" "0"
 expect_eq "pr: bench, push, compare HEAD with base; branch from head ref" "${CALLS}" \
 "bench --no-fail -- | branch=feat url=<unset> key=<unset>
 push | branch=feat url=<unset> key=<unset>
-compare --base ${BASE_SHA} --head ${HEAD_SHA} | branch=feat url=<unset> key=<unset>"
-expect_has "pr: comparison goes to the job summary" "${SUMMARY}" "compare table"
+compare --base ${BASE_SHA} --head ${HEAD_SHA} --format markdown | branch=feat url=<unset> key=<unset>"
+expect_has "pr: comparison goes to the job summary" "${SUMMARY}" "| compare table |"
 
-invoke GITHUB_EVENT_NAME=pull_request PR_HEAD_REPO=org/repo GITHUB_HEAD_REF=feat \
-  PR_BASE_SHA="${BASE_SHA}" FAKE_RC_compare=1
+pr_with_compare_rc() {
+  invoke GITHUB_EVENT_NAME=pull_request PR_HEAD_REPO=org/repo GITHUB_HEAD_REF=feat \
+    PR_BASE_SHA="${BASE_SHA}" FAKE_RC_compare="$1"
+}
+pr_with_compare_rc 3
+expect_eq "pr: a regression does not fail the step" "${RC}" "0"
+expect_has "pr: a regression warns" "${OUT}" "::warning title=rafn::Benchmarks regressed"
+expect_has "pr: a regression's table goes to the summary" "${SUMMARY}" "| compare table |"
+
+pr_with_compare_rc 4
+expect_eq "pr: a base without results does not fail the step" "${RC}" "0"
+expect_has "pr: a base without results is a notice" "${OUT}" "::notice title=rafn::The base ${BASE_SHA} has no pushed results"
+
+pr_with_compare_rc 1
 expect_eq "pr: a failed compare does not fail the step" "${RC}" "0"
-expect_has "pr: a failed compare warns" "${OUT}" "::warning title=rafn::Comparison with the base"
+expect_has "pr: a failed compare warns" "${OUT}" "::warning title=rafn::Comparison with the base ${BASE_SHA} failed (exit 1)"
 
 # --- auto: fork pull request -----------------------------------------------
 invoke GITHUB_EVENT_NAME=pull_request PR_HEAD_REPO=someone/fork GITHUB_HEAD_REF=feat \
