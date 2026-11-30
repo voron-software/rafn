@@ -1454,4 +1454,32 @@ mod tests {
         assert!(md.contains("- `+` new ("), "{md}");
         assert!(md.contains("- `-` gone ("), "{md}");
     }
+
+    #[test]
+    fn render_markdown_covers_every_verdict_and_outcome() {
+        let report = compare(
+            &[
+                mean("faster", "nanoseconds", 200.0),
+                mean("slower", "nanoseconds", 100.0),
+                mean("from_zero", "nanoseconds", 0.0),
+                mean("units", "bytes", 1.0),
+                mean("nan", "nanoseconds", f64::NAN),
+            ],
+            &[
+                mean("faster", "nanoseconds", 100.0),
+                mean("slower", "nanoseconds", 200.0),
+                mean("from_zero", "nanoseconds", 5.0),
+                mean("units", "ratio", 1.0),
+                mean("nan", "nanoseconds", 1.0),
+            ],
+            5.0,
+        );
+        let md = render_markdown(&report);
+        assert!(md.starts_with("**2 regressed**"), "{md}");
+        assert!(md.contains("-50.0% | ✅ improved |"), "{md}");
+        assert!(md.contains("+100.0% | ❌ regressed |"), "{md}");
+        assert!(md.contains("| unbounded |"), "{md}");
+        assert!(md.contains("- `?` units ("), "{md}");
+        assert!(md.contains("- `!` nan ("), "{md}");
+    }
 }
