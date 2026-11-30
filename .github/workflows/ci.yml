@@ -131,6 +131,8 @@ jobs:
           # A pull request's checkout is a detached merge commit, which has no branch for rafn to detect.
           RAFN_BRANCH: ${{ github.head_ref || github.ref_name }}
         with:
+          # The action's default, latest, installs 0.1.6, which predates TLS and OIDC auth to the API.
+          version: "0.1.7"
           command: bench
           args: --no-fail -- --workspace --no-fail-fast
 
@@ -143,6 +145,7 @@ jobs:
         env:
           RAFN_BACKEND__CLOUD__API_URL: ${{ vars.RAFN_API_URL }}
         with:
+          version: "0.1.7"
           command: push
 
       # Through the API, against the results main's run pushed for the pull request's base. Reports and does not gate: a
@@ -154,6 +157,7 @@ jobs:
         env:
           RAFN_BACKEND__CLOUD__API_URL: ${{ vars.RAFN_API_URL }}
         with:
+          version: "0.1.7"
           command: compare
           args: --base ${{ github.event.pull_request.base.sha }} --head ${{ github.sha }}
 
