@@ -36,10 +36,35 @@ outputs:
 runs:
   using: composite
   steps:
+    # install-action resolves latest from the manifest bundled in the install-action release pinned below, so a rafn
+    # release made after that one is not latest to it. Asking GitHub here keeps latest the newest rafn release.
+    - name: Resolve rafn version
+      id: version
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        version="${INPUT_VERSION}"
+        if [[ "${version}" == latest ]]; then
+          tag=$(curl -fsSL --retry 5 \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/voron-software/rafn/releases/latest \
+            | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p')
+          if [[ -z "${tag}" ]]; then
+            echo "::error::could not resolve the latest rafn release; set the version input instead"
+            exit 1
+          fi
+          version="${tag#v}"
+        fi
+        echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
     - name: Install rafn
       uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
       with:
-        tool: rafn${{ inputs.version != 'latest' && format('@{0}', inputs.version) || '' }}
+        tool: rafn@${{ steps.version.outputs.version }}
 
     - name: Resolve rafn path
       id: resolve
