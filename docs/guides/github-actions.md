@@ -14,7 +14,7 @@ jobs:
         with:
           persist-credentials: false
       # Set up the project's own toolchain and build dependencies here.
-      - uses: voron-software/rafn@v0.1.7
+      - uses: voron-software/rafn@v0.2.0
         with:
           args: --workspace
 ```
@@ -42,7 +42,7 @@ To run benchmarks only on some pull requests, such as ones with a label, gate th
 | --- | --- | --- |
 | `command` | `auto` | `auto` as described above. Any other value runs that single subcommand (`init`, `bench`, `push`, `trend`, `compare`, `bisect` or `config`) with `args`, without reading the event. |
 | `args` | empty | With `auto`, arguments for the benchmark framework (what follows `--` in `rafn bench`). Otherwise, arguments for the subcommand. Split on whitespace without globbing; quotes are passed through literally. |
-| `version` | the action's release | Crate version to install, such as `0.1.7`, or `latest`. When the action is referenced by a release tag (`@v0.1.7`), that release is installed; a branch or SHA reference installs `latest`. |
+| `version` | the action's release | Crate version to install, such as `0.2.0`, or `latest`. When the action is referenced by a release tag (`@v0.2.0`), that release is installed; a branch or SHA reference installs `latest`. |
 | `working-directory` | the workspace root | Directory to run rafn in, such as `crates/foo` or `benchmarks/app` in a monorepo. |
 | `api-url` | empty | The Rafn API URL, exported as `RAFN_BACKEND__CLOUD__API_URL` when non-empty. |
 | `api-key` | empty | An API key, exported as `RAFN_API_KEY` only when non-empty. See [Authentication](authentication.md). |
