@@ -28,7 +28,7 @@ jobs:
           command: push
 ```
 
-rafn requests the token from the runner once per command, with the audience `rafn`, and sends it with every request. Keyless authentication needs rafn 0.1.7 or newer, which the action's default `version: latest` installs. If the job lacks the permission, rafn says so.
+rafn requests the token from the runner once per command, with the audience `rafn`, and sends it with every request. Keyless authentication needs rafn 0.1.7 or newer. If the job lacks the permission, rafn says so.
 
 To authenticate with an API key instead (for example to use a specific key rather than the repository's identity), store it as a secret and pass it with the `api-key` input, which sets `RAFN_API_KEY` for the command:
 
@@ -40,7 +40,7 @@ steps:
       api-key: ${{ secrets.RAFN_API_KEY }}
 ```
 
-GitHub grants neither secrets nor `id-token: write` to workflows triggered by pull requests from forks, so `push`, `trend` and `compare` fail there with a message saying no credential is available.
+GitHub grants neither secrets nor `id-token: write` to workflows triggered by pull requests from forks, so `push`, `trend` and `compare` fail there with a message saying no credential is available. The action's default `command: auto` skips them on fork pull requests and only benchmarks.
 
 ## API key
 

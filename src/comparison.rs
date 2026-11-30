@@ -671,6 +671,100 @@ pub fn print_report(report: &Report) {
     );
 }
 
+/// Render a comparison report as GitHub-flavored Markdown, for a CI job
+/// summary or a pull request comment: the same rows and summary as
+/// [`print_report`], without terminal colors.
+pub fn render_markdown(report: &Report) -> String {
+    use std::fmt::Write as _;
+
+    // A `|` inside a cell would end it; parameters_json can hold one.
+    fn cell(s: &str) -> String {
+        s.replace('|', "\\|")
+    }
+
+    let mut out = String::new();
+    let s = &report.summary;
+    let headline = if s.has_regressions {
+        format!("**{} regressed**", s.regressed)
+    } else {
+        "No regressions".to_string()
+    };
+    let _ = writeln!(
+        out,
+        "{headline} · {} improved · {} unchanged · {} added · {} removed · {} unassessable (threshold {:.2}%)\n",
+        s.improved, s.unchanged, s.added, s.removed, s.unassessable, s.threshold_pct
+    );
+
+    let mut table = String::new();
+    let mut others = String::new();
+    for comparison in &report.comparisons {
+        let name = cell(&display_name(&comparison.key));
+        match &comparison.outcome {
+            Outcome::Compared {
+                unit,
+                base_mean,
+                head_mean,
+                diff,
+                diff_pct,
+                verdict,
+            } => {
+                let change = match diff_pct {
+                    Some(pct) if *pct > 0.0 => format!("+{pct:.1}%"),
+                    Some(pct) => format!("{pct:.1}%"),
+                    None => "unbounded".to_string(),
+                };
+                let verdict = match verdict {
+                    Verdict::Regressed => "❌ regressed",
+                    Verdict::Improved => "✅ improved",
+                    Verdict::Unchanged => "unchanged",
+                };
+                let _ = writeln!(
+                    table,
+                    "| {name} | {} | {} | {} | {change} | {verdict} |",
+                    format_value(*base_mean, unit),
+                    format_value(*head_mean, unit),
+                    format_value_diff(*diff, unit),
+                );
+            }
+            Outcome::Added { unit, head_mean } => {
+                let _ = writeln!(
+                    others,
+                    "- `+` {name} added: {}",
+                    format_value(*head_mean, unit)
+                );
+            }
+            Outcome::Removed { unit, base_mean } => {
+                let _ = writeln!(
+                    others,
+                    "- `-` {name} removed: {}",
+                    format_value(*base_mean, unit)
+                );
+            }
+            Outcome::Incomparable {
+                base_unit,
+                head_unit,
+            } => {
+                let _ = writeln!(
+                    others,
+                    "- `?` {name} incomparable: {base_unit} vs {head_unit}"
+                );
+            }
+            Outcome::Invalid { reason } => {
+                let _ = writeln!(others, "- `!` {name} invalid: {}", cell(reason));
+            }
+        }
+    }
+
+    if !table.is_empty() {
+        out.push_str("| Benchmark | Base | Head | Diff | Change | Verdict |\n");
+        out.push_str("| --- | ---: | ---: | ---: | ---: | --- |\n");
+        out.push_str(&table);
+        out.push('\n');
+    }
+    out.push_str(&others);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1336,5 +1430,56 @@ mod tests {
         let (_, _, _, _, diff_pct, verdict) = compared(&report, "foo");
         assert_eq!(verdict, Verdict::Regressed);
         assert!((diff_pct.unwrap_or_default() - 10.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn render_markdown_lists_added_and_removed_and_escapes_pipes() {
+        let report = compare(
+            &[
+                mean("a|b", "nanoseconds", 100.0),
+                mean("gone", "nanoseconds", 5.0),
+            ],
+            &[
+                mean("a|b", "nanoseconds", 100.0),
+                mean("new", "nanoseconds", 7.0),
+            ],
+            5.0,
+        );
+        let md = render_markdown(&report);
+        assert!(
+            md.starts_with("No regressions · 0 improved · 1 unchanged · 1 added · 1 removed"),
+            "{md}"
+        );
+        assert!(md.contains("| a\\|b ("), "{md}");
+        assert!(md.contains("- `+` new ("), "{md}");
+        assert!(md.contains("- `-` gone ("), "{md}");
+    }
+
+    #[test]
+    fn render_markdown_covers_every_verdict_and_outcome() {
+        let report = compare(
+            &[
+                mean("faster", "nanoseconds", 200.0),
+                mean("slower", "nanoseconds", 100.0),
+                mean("from_zero", "nanoseconds", 0.0),
+                mean("units", "bytes", 1.0),
+                mean("nan", "nanoseconds", f64::NAN),
+            ],
+            &[
+                mean("faster", "nanoseconds", 100.0),
+                mean("slower", "nanoseconds", 200.0),
+                mean("from_zero", "nanoseconds", 5.0),
+                mean("units", "ratio", 1.0),
+                mean("nan", "nanoseconds", 1.0),
+            ],
+            5.0,
+        );
+        let md = render_markdown(&report);
+        assert!(md.starts_with("**2 regressed**"), "{md}");
+        assert!(md.contains("-50.0% | ✅ improved |"), "{md}");
+        assert!(md.contains("+100.0% | ❌ regressed |"), "{md}");
+        assert!(md.contains("| unbounded |"), "{md}");
+        assert!(md.contains("- `?` units ("), "{md}");
+        assert!(md.contains("- `!` nan ("), "{md}");
     }
 }

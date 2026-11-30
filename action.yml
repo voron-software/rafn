@@ -1,32 +1,48 @@
 name: Run Rafn
-description: Install the rafn CLI via taiki-e/install-action and run it.
+description: >-
+  Benchmark the repository with rafn and record the results in Rafn. By default
+  it reads the workflow's event: pushes are benchmarked and pushed, pull
+  requests from this repository are also compared with their base.
 
 inputs:
-  version:
-    description: Crate version to install, such as 0.1.0. Use latest for the newest release.
-    required: false
-    default: latest
   command:
-    description: Rafn subcommand to invoke, such as bench, push, trend, compare, bisect, or config.
+    description: >-
+      auto (default) benchmarks, then pushes and compares as the event allows.
+      Any other value runs that single rafn subcommand, such as bench, push,
+      trend, compare, bisect, or config, with args.
     required: false
-    default: bench
+    default: auto
   args:
-    description: Additional arguments passed to the rafn subcommand.
+    description: >-
+      With command auto, arguments for the benchmark framework (what follows
+      `--` in rafn bench), such as `--workspace`. Otherwise, arguments for the
+      subcommand. Split on whitespace, without globbing.
     required: false
-    default: ''
+    default: ""
+  version:
+    description: >-
+      Crate version to install, such as 0.1.0, or latest. Defaults to the
+      release the action is referenced by (uses voron-software/rafn@vX.Y.Z),
+      and to latest for a branch or SHA.
+    required: false
+    default: ""
   working-directory:
-    description: Directory to run the rafn command in, such as a benchmark project within a monorepo.
+    description: Directory to run rafn in, such as a benchmark project within a monorepo.
     required: false
-    default: ''
+    default: ""
+  api-url:
+    description: The Rafn API URL, exported as RAFN_BACKEND__CLOUD__API_URL when set.
+    required: false
+    default: ""
   api-key:
     description: >-
       rafn API key, passed to the command as RAFN_API_KEY. Optional when the
       job has `permissions: id-token: write`: without a key, push, trend, and
-      compare authenticate with the workflow's OIDC token. Otherwise required by
-      those commands when the backend is cloud. An explicit key always wins.
-      Pass it from a repository or organization secret, never as a literal.
+      compare authenticate with the workflow's OIDC token. An explicit key
+      always wins. Pass it from a repository or organization secret, never as
+      a literal.
     required: false
-    default: ''
+    default: ""
 
 outputs:
   path:
@@ -36,10 +52,18 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Resolve rafn version
+      id: version
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: echo "version=$(bash "${GITHUB_ACTION_PATH}/action/run.sh" version)" >> "${GITHUB_OUTPUT}"
+
     - name: Install rafn
-      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
       with:
-        tool: rafn${{ inputs.version != 'latest' && format('@{0}', inputs.version) || '' }}
+        tool: rafn${{ steps.version.outputs.version != 'latest' && format('@{0}', steps.version.outputs.version) || '' }}
 
     - name: Resolve rafn path
       id: resolve
@@ -54,19 +78,7 @@ runs:
         INPUT_COMMAND: ${{ inputs.command }}
         INPUT_ARGS: ${{ inputs.args }}
         INPUT_API_KEY: ${{ inputs.api-key }}
-      run: |
-        set -euo pipefail
-        # Exported only when provided: setting RAFN_API_KEY in the step's env
-        # unconditionally would overwrite a key the workflow already set at job
-        # level with this input's empty default. For the same reason an empty
-        # input (a secret withheld from a fork PR) is not exported as an empty
-        # variable: an omitted input looks identical, and rafn's "not set"
-        # message covers both.
-        if [[ -n "${INPUT_API_KEY}" ]]; then
-          export RAFN_API_KEY="${INPUT_API_KEY}"
-        fi
-        set -f
-        # shellcheck disable=SC2206
-        args=(${INPUT_ARGS})
-        set +f
-        "${RAFN_PATH}" "${INPUT_COMMAND}" "${args[@]}"
+        INPUT_API_URL: ${{ inputs.api-url }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      run: bash "${GITHUB_ACTION_PATH}/action/run.sh" run

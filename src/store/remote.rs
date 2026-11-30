@@ -221,7 +221,15 @@ impl Backend for RemoteBackend {
                 regression_threshold_pct: Some(threshold_pct),
             })
             .await
-            .map_err(self.rpc_error("compare_commits"))?;
+            .map_err(|status| {
+                // The service answers NOT_FOUND when either commit has no
+                // results; its message names which one.
+                if status.code() == tonic::Code::NotFound {
+                    anyhow::Error::new(crate::store::MissingSnapshot(status.message().to_string()))
+                } else {
+                    anyhow::Error::new(self.rpc_error("compare_commits")(status))
+                }
+            })?;
 
         report_from_proto(response.into_inner())
     }

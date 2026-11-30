@@ -62,9 +62,10 @@ async fn main() -> ExitCode {
         Commands::Bench(cmd) => cmd.execute().await,
         Commands::Push(cmd) => cmd.execute().await,
         Commands::Trend(cmd) => cmd.execute().await,
-        Commands::Compare(cmd) => cmd.execute().await,
-        // Bisect commands own their exit codes: `git bisect run` and the
-        // documented `rafn bisect` contract both need more than success/failure.
+        // These own their exit codes: `git bisect run` and the documented
+        // `rafn bisect` and `rafn compare` contracts need more than
+        // success/failure.
+        Commands::Compare(cmd) => return cmd.execute().await,
         Commands::Bisect(cmd) => return cmd.execute(),
         Commands::BisectStep(cmd) => return cmd.execute(),
         Commands::Config(cmd) => cmd.execute().await,
