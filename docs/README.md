@@ -14,6 +14,6 @@ How rafn is built and why.
 Task-oriented how-tos.
 
 - [Authentication](guides/authentication.md): API keys, keyless GitHub Actions OIDC, and what refusal messages mean.
-- [GitHub Actions](guides/github-actions.md): the composite action's inputs and output.
+- [GitHub Actions](guides/github-actions.md): the composite action: what it runs per event, its inputs and output.
 - [Bisecting regressions](guides/bisecting-regressions.md): finding the commit that made a benchmark slower, and the exit codes.
 - [Framework examples](guides/framework-examples.md): the example project per framework, run locally or in Docker.
