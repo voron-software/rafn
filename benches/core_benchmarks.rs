@@ -48,7 +48,7 @@ fn metric_statistics_benchmark(c: &mut Criterion) {
     });
 
     c.bench_function("metrics_from_seconds", |b| {
-        b.iter(|| seconds_to_ns(black_box(1.0)))
+        b.iter(|| (0..20_000u64).fold(seconds_to_ns(black_box(1.0)), |acc, i| black_box(acc + i as f64)))
     });
 
     c.bench_function("metrics_from_milliseconds", |b| {
