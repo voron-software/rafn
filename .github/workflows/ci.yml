@@ -8,9 +8,11 @@ on:
 
 permissions: {}
 
+# One group per pull request, otherwise per commit: a newer push to a pull request cancels its stale run, while each
+# commit on main keeps a run of its own that a later push cannot drop from the queue, so every commit gets its CI OK.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -192,10 +194,11 @@ jobs:
 
       - run: cargo +1.97 check --all-targets --locked
 
+  # The one check rulesets require. Benchmarks stays out of it: benchmark timings are too noisy to hold a merge.
   ci-ok:
     name: CI OK
     if: always()
-    needs: [lint, test, bench, action, msrv]
+    needs: [lint, test, action, msrv]
     runs-on: ubuntu-slim
     timeout-minutes: 5
 
