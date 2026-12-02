@@ -52,6 +52,7 @@ split_args() {
 
 notice() { echo "::notice title=rafn::$*"; }
 warning() { echo "::warning title=rafn::$*"; }
+error() { echo "::error title=rafn::$*"; }
 
 summary() {
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
@@ -121,11 +122,16 @@ compare_with_base() {
   out="$("${RAFN_PATH}" compare --base "${base}" --head "${head}" --format markdown)" || rc=$?
   printf '%s\n' "${out}"
   local title="### Rafn: \`${head:0:12}\` vs base \`${base:0:12}\`"
+  record_comparison "${rc}" "${head}" "${base}" "${out}"
   case "${rc}" in
     0) summary "${title}" "" "${out}" ;;
     3)
-      warning "Benchmarks regressed against the base ${base}; see the job summary."
       summary "${title}" "" "${out}"
+      if [[ "${INPUT_FAIL_ON_REGRESSION:-false}" == "true" ]]; then
+        error "Benchmarks regressed against the base ${base}; see the job summary."
+        return 1
+      fi
+      warning "Benchmarks regressed against the base ${base}; see the job summary."
       ;;
     4)
       notice "The base ${base} has no pushed results yet, so there is nothing to compare with."
@@ -138,6 +144,28 @@ compare_with_base() {
   esac
 }
 
+# Hands the comparison to the action's comment step through step outputs: its
+# status, the commits, and the Markdown table in a file, because a table can
+# exceed what an output line comfortably holds.
+record_comparison() {
+  local rc="$1" head="$2" base="$3" out="$4" status file
+  [[ -n "${GITHUB_OUTPUT:-}" ]] || return 0
+  case "${rc}" in
+    0) status=ok ;;
+    3) status=regressed ;;
+    4) status=no-base ;;
+    *) status=failed ;;
+  esac
+  file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/rafn-compare.XXXXXX")"
+  printf '%s\n' "${out}" > "${file}"
+  {
+    echo "compare-status=${status}"
+    echo "compare-file=${file}"
+    echo "compare-head=${head}"
+    echo "compare-base=${base}"
+  } >> "${GITHUB_OUTPUT}"
+}
+
 main() {
   case "${1:-}" in
     version) resolve_version ;;
@@ -148,6 +176,15 @@ main() {
       # withheld from a fork) must look the same as an omitted one.
       [[ -n "${INPUT_API_KEY:-}" ]] && export RAFN_API_KEY="${INPUT_API_KEY}"
       [[ -n "${INPUT_API_URL:-}" ]] && export RAFN_BACKEND__CLOUD__API_URL="${INPUT_API_URL}"
+      # Checked before benchmarking, so a typo fails in seconds rather than
+      # silently turning the gate off after a long run.
+      case "${INPUT_FAIL_ON_REGRESSION:-false}" in
+        true | false) ;;
+        *)
+          echo "fail-on-regression must be true or false, got '${INPUT_FAIL_ON_REGRESSION}'" >&2
+          exit 2
+          ;;
+      esac
       if [[ "${INPUT_COMMAND}" == "auto" ]]; then
         run_auto
       else

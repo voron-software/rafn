@@ -104,6 +104,8 @@ jobs:
       contents: read
       # Push and compare authenticate with the workflow's OIDC token, so no API key secret is needed.
       id-token: write
+      # The action comments on a pull request whose benchmarks regress.
+      pull-requests: write
     env:
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
@@ -129,13 +131,12 @@ jobs:
 
       # Benchmarks, pushes the results to Rafn's API, the only store of earlier results, and on a pull request from this
       # repository compares them with the results main's run pushed for the base. The comparison reports and does not
-      # gate.
+      # gate. The action comes from this checkout, so a change to it is dogfooded by the pull request that makes it.
       - name: Benchmark with Rafn
-        uses: voron-software/rafn@320b2c8d71eda8346fba2ab3dfaf1168fc7319eb # v0.2.0
+        uses: ./
         with:
-          # A SHA reference does not name a release, so the action cannot derive the CLI version from it.
-          version: "0.2.0"
           args: --workspace --no-fail-fast
+          pr-comment: true
           api-url: ${{ vars.RAFN_API_URL }}
 
   action:
@@ -155,6 +156,9 @@ jobs:
 
       - name: Test the action script
         run: bash tests/action/run_test.sh
+
+      - name: Test the comment script
+        run: node tests/action/comment_test.js
 
       # End to end through action.yml on the example project, whose rafn.toml
       # selects the local backend, so nothing reaches the Rafn API.

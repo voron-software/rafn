@@ -29,8 +29,9 @@ By default (`command: auto`) the action reads the workflow's event:
 | `pull_request` from a fork | `rafn bench` only, because GitHub grants fork pull requests no credential |
 | Any other event, such as `push`, `schedule` or `workflow_dispatch` | `rafn bench`, `rafn push` |
 
-- Regressions are reported, never fatal: timings on shared runners are noisy.
-- The comparison never fails the step. Its Markdown table goes to the job summary; a regression adds a warning, and a base with no pushed results yet adds a notice ([exit codes](comparing-commits.md#exit-codes)).
+- Regressions are reported, not fatal, by default: timings on shared runners are noisy. With `fail-on-regression: true` a regression fails the job, so a required check can gate merges on it.
+- With `pr-comment: true` the action also keeps one comment on the pull request while it regresses (see [Inputs](#inputs)).
+- Otherwise the comparison never fails the step. Its Markdown table goes to the job summary; a regression adds a warning, and a base with no pushed results yet adds a notice ([exit codes](comparing-commits.md#exit-codes)).
 - The branch is taken from the event (`GITHUB_HEAD_REF` or `GITHUB_REF_NAME`), because a pull request's checkout is a detached merge commit. A `RAFN_BRANCH` set by the workflow wins.
 - Without `id-token: write` or an `api-key`, the action benchmarks and warns instead of pushing.
 
@@ -45,6 +46,8 @@ To run benchmarks only on some pull requests, such as ones with a label, gate th
 | `version` | the action's release | Crate version to install, such as `0.2.0`, or `latest`. When the action is referenced by a release tag (`@v0.2.0`), that release is installed; a branch or SHA reference installs the newest release. `latest` is looked up from rafn's GitHub releases when the step runs. |
 | `working-directory` | the workspace root | Directory to run rafn in, such as `crates/foo` or `benchmarks/app` in a monorepo. |
 | `api-url` | empty | The Rafn API URL, exported as `RAFN_BACKEND__CLOUD__API_URL` when non-empty. |
+| `fail-on-regression` | `false` | `true` fails the job when a pull request's benchmarks regress against its base. A base without pushed results, or a comparison that could not run, never fails it. |
+| `pr-comment` | `false` | `true` keeps one comment on a pull request from this repository: created when its benchmarks regress against the base, updated on later pushes, including to say a regression is gone. A pull request that never regresses gets no comment. Needs `permissions: pull-requests: write`; without it the action warns and carries on. |
 | `api-key` | empty | An API key, exported as `RAFN_API_KEY` only when non-empty. See [Authentication](authentication.md). |
 
 The `path` output is the path of the installed `rafn` executable.
