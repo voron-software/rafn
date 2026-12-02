@@ -72,7 +72,7 @@ docker run --rm -v "$(pwd)/.rafn-rust:/app/.rafn" rafn-example-rust
 | `cpp/google_benchmark` | `rafn-example-gbench` | `.rafn-gbench` |
 | `csharp/benchmarkdotnet` | `rafn-example-bdn` | `.rafn-bdn` |
 
-The mounted directory keeps snapshots between container runs. The images set `RAFN_PROJECT__REPOSITORY__OWNER=rafn`, `RAFN_PROJECT__REPOSITORY__REPOSITORY=examples` and `RAFN_COMMIT=docker-example`. Every run with that fixed commit overwrites the same snapshot and has nothing to compare against, so set a distinct `RAFN_COMMIT` per run to compare runs:
+The mounted directory keeps snapshots between container runs. The images set `RAFN_PROJECT__REPOSITORY__OWNER=rafn`, `RAFN_PROJECT__REPOSITORY__REPOSITORY=examples` and `RAFN_COMMIT` to the placeholder commit `0000000000000000000000000000000000000000`, since a commit must be a full SHA when there is no git checkout to resolve it in. Every run with that fixed commit overwrites the same snapshot and has nothing to compare against, so set a distinct `RAFN_COMMIT` per run to compare runs:
 
 ```bash
 docker run --rm \

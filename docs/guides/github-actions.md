@@ -1,32 +1,58 @@
 # GitHub Actions
 
-This repository is a composite GitHub Action that installs the `rafn` CLI and runs one rafn command in a workflow. By default it runs `rafn bench`:
+This repository is a composite GitHub Action that installs the `rafn` CLI and benchmarks the repository. One step and the `id-token: write` permission are enough:
 
 ```yaml
-steps:
-  - uses: voron-software/rafn@v0.1.0
-    with:
-      version: 0.1.0
-      command: bench
-      args: --no-fail
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Set up the project's own toolchain and build dependencies here.
+      - uses: voron-software/rafn@v0.2.0
+        with:
+          args: --workspace
 ```
+
+## What runs
+
+By default (`command: auto`) the action reads the workflow's event:
+
+| Event | Steps |
+| --- | --- |
+| `pull_request` from this repository | `rafn bench`, `rafn push`, then `rafn compare` of the checked-out commit with the pull request's base |
+| `pull_request` from a fork | `rafn bench` only, because GitHub grants fork pull requests no credential |
+| Any other event, such as `push`, `schedule` or `workflow_dispatch` | `rafn bench`, `rafn push` |
+
+- Regressions are reported, never fatal: timings on shared runners are noisy.
+- The comparison never fails the step. Its Markdown table goes to the job summary; a regression adds a warning, and a base with no pushed results yet adds a notice ([exit codes](comparing-commits.md#exit-codes)).
+- The branch is taken from the event (`GITHUB_HEAD_REF` or `GITHUB_REF_NAME`), because a pull request's checkout is a detached merge commit. A `RAFN_BRANCH` set by the workflow wins.
+- Without `id-token: write` or an `api-key`, the action benchmarks and warns instead of pushing.
+
+To run benchmarks only on some pull requests, such as ones with a label, gate the job with `if:`; that keeps the runner from starting at all.
 
 ## Inputs
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `version` | `latest` | Crate version to install, such as `0.1.0`. `latest` installs the newest release. |
-| `command` | `bench` | The rafn subcommand to run: `init`, `bench`, `push`, `trend`, `compare`, `bisect` or `config`. |
-| `args` | empty | Additional arguments for the subcommand, split on whitespace. Quotes are passed through literally, not interpreted. |
-| `working-directory` | the workspace root | Directory to run the command in, such as `crates/foo` or `benchmarks/app` in a monorepo. |
+| `command` | `auto` | `auto` as described above. Any other value runs that single subcommand (`init`, `bench`, `push`, `trend`, `compare`, `bisect` or `config`) with `args`, without reading the event. |
+| `args` | empty | With `auto`, arguments for the benchmark framework (what follows `--` in `rafn bench`). Otherwise, arguments for the subcommand. Split on whitespace without globbing; quotes are passed through literally. |
+| `version` | the action's release | Crate version to install, such as `0.2.0`, or `latest`. When the action is referenced by a release tag (`@v0.2.0`), that release is installed; a branch or SHA reference installs `latest`. |
+| `working-directory` | the workspace root | Directory to run rafn in, such as `crates/foo` or `benchmarks/app` in a monorepo. |
+| `api-url` | empty | The Rafn API URL, exported as `RAFN_BACKEND__CLOUD__API_URL` when non-empty. |
 | `api-key` | empty | An API key, exported as `RAFN_API_KEY` only when non-empty. See [Authentication](authentication.md). |
 
 The `path` output is the path of the installed `rafn` executable.
 
+## Criterion results and caches
+
+`rafn bench` reads every result under `target/criterion`. If a cache restores the `target` directory, earlier runs' results would be read too, so cache without it (for `Swatinem/rust-cache`, `cache-targets: false`).
+
 ## Installation
 
 The action installs rafn with the `taiki-e/install-action` action, which falls back to `cargo-binstall`.
-
-## Pushing results
-
-`push`, `trend` and `compare` need a credential when the backend is the cloud service. Grant the job `id-token: write` or pass `api-key`; [Authentication](authentication.md) has both workflows.

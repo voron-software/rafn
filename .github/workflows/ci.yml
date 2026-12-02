@@ -45,7 +45,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Install cargo-deny
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny
 
@@ -80,7 +80,7 @@ jobs:
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-llvm-cov
 
@@ -125,41 +125,41 @@ jobs:
 
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
-      - name: Run benchmarks
-        uses: voron-software/rafn@07646ee17a6ccdf0c36ed001b68698b9262c4ca1 # fix(action): install via taiki-e/install-action
-        env:
-          # A pull request's checkout is a detached merge commit, which has no branch for rafn to detect.
-          RAFN_BRANCH: ${{ github.head_ref || github.ref_name }}
+      # Benchmarks, pushes the results to Rafn's API, the only store of earlier results, and on a pull request from this
+      # repository compares them with the results main's run pushed for the base. The comparison reports and does not
+      # gate.
+      - name: Benchmark with Rafn
+        uses: voron-software/rafn@320b2c8d71eda8346fba2ab3dfaf1168fc7319eb # v0.2.0
         with:
-          # The action's default, latest, installs 0.1.6, which predates TLS and OIDC auth to the API.
-          version: "0.1.7"
-          command: bench
-          args: --no-fail -- --workspace --no-fail-fast
+          # A SHA reference does not name a release, so the action cannot derive the CLI version from it.
+          version: "0.2.0"
+          args: --workspace --no-fail-fast
+          api-url: ${{ vars.RAFN_API_URL }}
 
-      # Rafn's backend is the only store of earlier results: nothing from a previous run is restored here, so every number
-      # pushed was measured in this job. Pull requests from forks get no OIDC token, so they stop at the bench. Skipped
-      # where the RAFN_API_URL variable, which names the API, is not set.
-      - name: Push benchmark results
-        if: vars.RAFN_API_URL != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: voron-software/rafn@07646ee17a6ccdf0c36ed001b68698b9262c4ca1 # fix(action): install via taiki-e/install-action
-        env:
-          RAFN_BACKEND__CLOUD__API_URL: ${{ vars.RAFN_API_URL }}
-        with:
-          version: "0.1.7"
-          command: push
+  action:
+    name: Action
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
 
-      # Through the API, against the results main's run pushed for the pull request's base. Reports and does not gate: a
-      # base main has no results for yet fails this step, not the run.
-      - name: Compare with the base
-        if: vars.RAFN_API_URL != '' && github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        uses: voron-software/rafn@07646ee17a6ccdf0c36ed001b68698b9262c4ca1 # fix(action): install via taiki-e/install-action
-        env:
-          RAFN_BACKEND__CLOUD__API_URL: ${{ vars.RAFN_API_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: "0.1.7"
-          command: compare
-          args: --base ${{ github.event.pull_request.base.sha }} --head ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Lint the action script
+        run: shellcheck action/run.sh tests/action/run_test.sh
+
+      - name: Test the action script
+        run: bash tests/action/run_test.sh
+
+      # End to end through action.yml on the example project, whose rafn.toml
+      # selects the local backend, so nothing reaches the Rafn API.
+      - name: Run the action
+        uses: ./
+        with:
+          working-directory: examples/rust/criterion
 
   msrv:
     name: MSRV (1.97)
@@ -195,7 +195,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [lint, test, bench, msrv]
+    needs: [lint, test, bench, action, msrv]
     runs-on: ubuntu-slim
     timeout-minutes: 5
 
