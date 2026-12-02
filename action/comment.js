@@ -10,6 +10,10 @@
 const fs = require("fs");
 
 const MARKER = "<!-- rafn:compare -->";
+// The workflow's GITHUB_TOKEN posts as this account. Matching it as well as the
+// marker keeps a person's comment that quotes an earlier report from being
+// taken for the action's own.
+const AUTHOR = "github-actions[bot]";
 
 function short(sha) {
   return (sha || "").slice(0, 12);
@@ -31,7 +35,9 @@ async function findComment(github, owner, repo, issueNumber) {
     issue_number: issueNumber,
     per_page: 100,
   });
-  return comments.find((c) => typeof c.body === "string" && c.body.startsWith(MARKER));
+  return comments.find(
+    (c) => c.user?.login === AUTHOR && typeof c.body === "string" && c.body.startsWith(MARKER)
+  );
 }
 
 async function run({ github, context, core, env = process.env }) {
