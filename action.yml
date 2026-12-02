@@ -34,6 +34,14 @@ inputs:
     description: The Rafn API URL, exported as RAFN_BACKEND__CLOUD__API_URL when set.
     required: false
     default: ""
+  fail-on-regression:
+    description: >-
+      true fails the job when a pull request's benchmarks regress against its
+      base. Off by default: timings on shared runners are noisy, so a
+      regression is reported, not fatal. A base without pushed results, or a
+      comparison that could not run, never fails the job.
+    required: false
+    default: "false"
   api-key:
     description: >-
       rafn API key, passed to the command as RAFN_API_KEY. Optional when the
@@ -83,6 +91,7 @@ runs:
         INPUT_ARGS: ${{ inputs.args }}
         INPUT_API_KEY: ${{ inputs.api-key }}
         INPUT_API_URL: ${{ inputs.api-url }}
+        INPUT_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
       run: bash "${GITHUB_ACTION_PATH}/action/run.sh" run

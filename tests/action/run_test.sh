@@ -91,6 +91,24 @@ expect_eq "pr: a regression does not fail the step" "${RC}" "0"
 expect_has "pr: a regression warns" "${OUT}" "::warning title=rafn::Benchmarks regressed"
 expect_has "pr: a regression's table goes to the summary" "${SUMMARY}" "| compare table |"
 
+pr_gated() {
+  invoke GITHUB_EVENT_NAME=pull_request PR_HEAD_REPO=org/repo GITHUB_HEAD_REF=feat \
+    PR_BASE_SHA="${BASE_SHA}" INPUT_FAIL_ON_REGRESSION=true FAKE_RC_compare="$1"
+}
+pr_gated 3
+expect_eq "gated: a regression fails the step" "${RC}" "1"
+expect_has "gated: a regression is an error" "${OUT}" "::error title=rafn::Benchmarks regressed"
+expect_has "gated: the table still goes to the summary" "${SUMMARY}" "| compare table |"
+pr_gated 0
+expect_eq "gated: no regression passes" "${RC}" "0"
+pr_gated 4
+expect_eq "gated: a base without results passes" "${RC}" "0"
+pr_gated 1
+expect_eq "gated: a failed comparison passes" "${RC}" "0"
+invoke INPUT_FAIL_ON_REGRESSION=yes
+expect_eq "gated: an invalid value is a usage error" "${RC}" "2"
+expect_eq "gated: an invalid value stops before benchmarking" "${CALLS}" ""
+
 pr_with_compare_rc 4
 expect_eq "pr: a base without results does not fail the step" "${RC}" "0"
 expect_has "pr: a base without results is a notice" "${OUT}" "::notice title=rafn::The base ${BASE_SHA} has no pushed results"
