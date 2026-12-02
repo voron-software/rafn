@@ -57,13 +57,19 @@ async function test(name, fn) {
   });
 
   await test("regression with a comment updates it", async () => {
-    const gh = fakeGithub([{ id: 1, body: "unrelated" }, { id: 2, body: `${MARKER}\nold` }]);
+    const gh = fakeGithub([{ id: 1, body: "unrelated", user: { login: "github-actions[bot]" } }, { id: 2, body: `${MARKER}\nold`, user: { login: "github-actions[bot]" } }]);
     assert.strictEqual(await run({ github: gh, context, core, env: env("regressed") }), "updated");
     assert.deepStrictEqual(gh.calls.map(([k, a]) => [k, a.comment_id]), [["update", 2]]);
   });
 
+  await test("a person's comment with the marker is not taken for the report", async () => {
+    const gh = fakeGithub([{ id: 3, body: `${MARKER}\nquoted`, user: { login: "someone" } }]);
+    assert.strictEqual(await run({ github: gh, context, core, env: env("regressed") }), "created");
+    assert.strictEqual(gh.calls[0][0], "create");
+  });
+
   await test("no regression updates an existing comment", async () => {
-    const gh = fakeGithub([{ id: 2, body: `${MARKER}\nold` }]);
+    const gh = fakeGithub([{ id: 2, body: `${MARKER}\nold`, user: { login: "github-actions[bot]" } }]);
     assert.strictEqual(await run({ github: gh, context, core, env: env("ok") }), "updated");
     assert.ok(gh.calls[0][1].body.includes("no benchmark regression"));
   });
@@ -76,7 +82,7 @@ async function test(name, fn) {
 
   for (const status of ["no-base", "failed", ""]) {
     await test(`status '${status}' changes nothing`, async () => {
-      const gh = fakeGithub([{ id: 2, body: `${MARKER}\nold` }]);
+      const gh = fakeGithub([{ id: 2, body: `${MARKER}\nold`, user: { login: "github-actions[bot]" } }]);
       assert.strictEqual(await run({ github: gh, context, core, env: env(status) }), "skipped");
       assert.deepStrictEqual(gh.calls, []);
     });
