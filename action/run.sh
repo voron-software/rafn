@@ -11,14 +11,35 @@ set -euo pipefail
 # release, so a workflow pins one thing, not two. A branch or SHA ref cannot be
 # mapped to a release, so it gets the newest one.
 resolve_version() {
-  local input="${INPUT_VERSION:-}" ref="${ACTION_REF:-}"
+  local input="${INPUT_VERSION:-}" ref="${ACTION_REF:-}" version
   if [[ -n "${input}" ]]; then
-    echo "${input}"
+    version="${input}"
   elif [[ "${ref}" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?)$ ]]; then
-    echo "${BASH_REMATCH[1]}"
+    version="${BASH_REMATCH[1]}"
   else
-    echo "latest"
+    version="latest"
   fi
+  if [[ "${version}" == "latest" ]]; then
+    latest_release
+  else
+    echo "${version}"
+  fi
+}
+
+# install-action takes latest from the manifest bundled in the install-action
+# release action.yml pins, which knows only rafn releases made before it, so
+# latest is looked up here and handed to it as an explicit version.
+latest_release() {
+  local tag auth=()
+  [[ -n "${GH_TOKEN:-}" ]] && auth=(-H "Authorization: Bearer ${GH_TOKEN}")
+  tag="$(curl -fsSL --retry 5 ${auth[@]+"${auth[@]}"} -H "Accept: application/vnd.github+json" \
+    https://api.github.com/repos/voron-software/rafn/releases/latest |
+    sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p')" || tag=""
+  if [[ -z "${tag}" ]]; then
+    echo "could not resolve the latest rafn release; set the action's version input" >&2
+    return 1
+  fi
+  echo "${tag#v}"
 }
 
 split_args() {

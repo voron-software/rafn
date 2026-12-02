@@ -46,13 +46,24 @@ expect_eq() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1"; printf '  e
 expect_has() { if [[ "$2" == *"$3"* ]]; then pass "$1"; else fail "$1"; printf '  missing %q in:\n%s\n' "$3" "$2"; fi; }
 
 # --- version ---------------------------------------------------------------
-v() { env -i INPUT_VERSION="$1" ACTION_REF="$2" bash "${RUN}" version; }
+# A fake curl that answers the releases API with v9.8.7, or fails with FAKE_CURL_FAIL.
+mkdir "${WORK}/bin"
+cat > "${WORK}/bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+[[ -n "${FAKE_CURL_FAIL:-}" ]] && exit 22
+printf '{\n  "url": "x",\n  "tag_name": "v9.8.7",\n  "name": "v9.8.7"\n}\n'
+FAKE
+chmod +x "${WORK}/bin/curl"
+v() { env -i PATH="${WORK}/bin:${PATH}" INPUT_VERSION="$1" ACTION_REF="$2" bash "${RUN}" version; }
 expect_eq "version: explicit input wins" "$(v 0.1.5 v0.2.0)" "0.1.5"
 expect_eq "version: release tag pins the CLI" "$(v '' v0.2.0)" "0.2.0"
 expect_eq "version: tag without v" "$(v '' 0.2.0)" "0.2.0"
-expect_eq "version: SHA ref gets latest" "$(v '' 1093b0b3981c9e92e157506b97839953979c29d6)" "latest"
-expect_eq "version: branch ref gets latest" "$(v '' main)" "latest"
-expect_eq "version: no ref (local uses: ./) gets latest" "$(v '' '')" "latest"
+expect_eq "version: SHA ref gets the latest release" "$(v '' 1093b0b3981c9e92e157506b97839953979c29d6)" "9.8.7"
+expect_eq "version: branch ref gets the latest release" "$(v '' main)" "9.8.7"
+expect_eq "version: no ref (local uses: ./) gets the latest release" "$(v '' '')" "9.8.7"
+expect_eq "version: explicit latest is resolved too" "$(v latest v0.2.0)" "9.8.7"
+RC=0; env -i PATH="${WORK}/bin:${PATH}" FAKE_CURL_FAIL=1 bash "${RUN}" version >/dev/null 2>&1 || RC=$?
+expect_eq "version: a failed lookup fails the step" "${RC}" "1"
 
 # --- auto: push to main ----------------------------------------------------
 invoke INPUT_ARGS="--workspace --bench *"

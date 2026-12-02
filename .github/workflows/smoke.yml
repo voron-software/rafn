@@ -115,3 +115,28 @@ jobs:
           actual=$(rafn --version)
           expected="rafn ${{ needs.version.outputs.version }}"
           [ "$actual" = "$expected" ] || { echo "Expected '$expected', got '$actual'"; exit 1; }
+
+  action:
+    name: Install (GitHub Action)
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install and run rafn
+        id: rafn
+        uses: ./
+        with:
+          command: --version
+      - name: Check version
+        env:
+          RAFN_PATH: ${{ steps.rafn.outputs.path }}
+        run: |
+          actual=$("${RAFN_PATH}" --version)
+          expected="rafn ${{ needs.version.outputs.version }}"
+          [ "$actual" = "$expected" ] || { echo "Expected '$expected', got '$actual'"; exit 1; }
+
