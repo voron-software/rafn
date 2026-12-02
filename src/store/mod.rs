@@ -17,6 +17,14 @@ pub mod remote;
 pub use local::LocalBackend;
 pub use remote::RemoteBackend;
 
+/// A comparison named a commit the backend holds no results for. Its own
+/// type, not a plain message, so `rafn compare` can give it a distinct exit
+/// code: in CI a base commit that was never benchmarked is expected, not a
+/// failure.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct MissingSnapshot(pub String);
+
 #[derive(Debug, Clone)]
 pub struct TrendQuery {
     pub benchmark_name: Option<String>,

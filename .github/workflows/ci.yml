@@ -125,6 +125,31 @@ jobs:
           command: bench
           args: --no-fail -- --workspace --no-fail-fast
 
+  action:
+    name: Action
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint the action script
+        run: shellcheck action/run.sh tests/action/run_test.sh
+
+      - name: Test the action script
+        run: bash tests/action/run_test.sh
+
+      # End to end through action.yml on the example project, whose rafn.toml
+      # selects the local backend, so nothing reaches the Rafn API.
+      - name: Run the action
+        uses: ./
+        with:
+          working-directory: examples/rust/criterion
+
   msrv:
     name: MSRV (1.97)
     needs: lint
@@ -159,7 +184,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [lint, test, bench, msrv]
+    needs: [lint, test, bench, action, msrv]
     runs-on: ubuntu-slim
     timeout-minutes: 5
 
