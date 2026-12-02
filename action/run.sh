@@ -122,6 +122,7 @@ compare_with_base() {
   out="$("${RAFN_PATH}" compare --base "${base}" --head "${head}" --format markdown)" || rc=$?
   printf '%s\n' "${out}"
   local title="### Rafn: \`${head:0:12}\` vs base \`${base:0:12}\`"
+  record_comparison "${rc}" "${head}" "${base}" "${out}"
   case "${rc}" in
     0) summary "${title}" "" "${out}" ;;
     3)
@@ -141,6 +142,28 @@ compare_with_base() {
       summary "${title}" "" "Comparison failed (exit ${rc}); see the job log." ""
       ;;
   esac
+}
+
+# Hands the comparison to the action's comment step through step outputs: its
+# status, the commits, and the Markdown table in a file, because a table can
+# exceed what an output line comfortably holds.
+record_comparison() {
+  local rc="$1" head="$2" base="$3" out="$4" status file
+  [[ -n "${GITHUB_OUTPUT:-}" ]] || return 0
+  case "${rc}" in
+    0) status=ok ;;
+    3) status=regressed ;;
+    4) status=no-base ;;
+    *) status=failed ;;
+  esac
+  file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/rafn-compare.XXXXXX")"
+  printf '%s\n' "${out}" > "${file}"
+  {
+    echo "compare-status=${status}"
+    echo "compare-file=${file}"
+    echo "compare-head=${head}"
+    echo "compare-base=${base}"
+  } >> "${GITHUB_OUTPUT}"
 }
 
 main() {
