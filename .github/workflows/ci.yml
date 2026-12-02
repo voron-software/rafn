@@ -100,6 +100,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      # Push and compare authenticate with the workflow's OIDC token, so no API key secret is needed.
+      id-token: write
     env:
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
@@ -114,16 +116,25 @@ jobs:
         with:
           toolchain: stable
 
+      # Registry only, no target directory: criterion keeps its results under target/criterion, which rafn bench reads,
+      # so a restored one would put an earlier run's numbers into this run's snapshot. sccache keeps the build fast.
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-targets: false
 
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
-      - name: Run benchmarks
-        uses: voron-software/rafn@07646ee17a6ccdf0c36ed001b68698b9262c4ca1 # fix(action): install via taiki-e/install-action
+      # Benchmarks, pushes the results to Rafn's API, the only store of earlier results, and on a pull request from this
+      # repository compares them with the results main's run pushed for the base. The comparison reports and does not
+      # gate.
+      - name: Benchmark with Rafn
+        uses: voron-software/rafn@320b2c8d71eda8346fba2ab3dfaf1168fc7319eb # v0.2.0
         with:
-          command: bench
-          args: --no-fail -- --workspace --no-fail-fast
+          # A SHA reference does not name a release, so the action cannot derive the CLI version from it.
+          version: "0.2.0"
+          args: --workspace --no-fail-fast
+          api-url: ${{ vars.RAFN_API_URL }}
 
   action:
     name: Action
