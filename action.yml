@@ -59,7 +59,10 @@ runs:
         INPUT_VERSION: ${{ inputs.version }}
         ACTION_REF: ${{ github.action_ref }}
         GH_TOKEN: ${{ github.token }}
-      run: echo "version=$(bash "${GITHUB_ACTION_PATH}/action/run.sh" version)" >> "${GITHUB_OUTPUT}"
+      # Assigned first: inside echo, a failed lookup would be masked by echo's own exit status.
+      run: |
+        version="$(bash "${GITHUB_ACTION_PATH}/action/run.sh" version)"
+        echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
     - name: Install rafn
       uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
