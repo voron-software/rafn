@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tabled::Tabled;
 
 use crate::comparison;
-use crate::config::{BackendType, Config, EffectiveConfig, RepoConfig, RepositoryRef};
+use crate::config::{Config, EffectiveConfig, RepoConfig, RepositoryRef, Storage};
 use crate::proto::pb::BenchmarkSet;
 
 pub mod local;
@@ -35,7 +35,7 @@ pub struct TrendQuery {
 pub struct TrendDataPoint {
     #[tabled(rename = "Benchmark")]
     pub benchmark_name: String,
-    #[tabled(rename = "Commit")]
+    #[tabled(rename = "Commit", display = "format_commit")]
     pub commit_sha: String,
     #[tabled(rename = "Timestamp", display = "format_timestamp")]
     pub timestamp: i64,
@@ -112,9 +112,9 @@ pub async fn selected_backend() -> Result<SelectedBackend> {
     let user_config = Config::load()?;
     let effective = EffectiveConfig::resolve(&repo_config, &user_config);
 
-    match effective.backend_type {
-        BackendType::Local => Ok(SelectedBackend::Local(local_backend(&repo_config))),
-        BackendType::Cloud => Ok(SelectedBackend::Remote(
+    match effective.storage {
+        Storage::Local => Ok(SelectedBackend::Local(local_backend(&repo_config))),
+        Storage::Cloud => Ok(SelectedBackend::Remote(
             RemoteBackend::from_effective(effective).await?,
         )),
     }
@@ -141,6 +141,10 @@ pub async fn remote_backend_for_push(repo_config: RepoConfig) -> Result<RemoteBa
 
 pub fn format_duration_trend(ns: &f64) -> String {
     crate::comparison::format_duration(ns)
+}
+
+pub fn format_commit(sha: &str) -> String {
+    crate::git::short_sha(sha).to_string()
 }
 
 pub fn format_timestamp(ts: &i64) -> String {
@@ -209,7 +213,7 @@ mod tests {
 
     fn effective_with_repository(repository: Option<RepositoryRef>) -> EffectiveConfig {
         EffectiveConfig {
-            backend_type: BackendType::Cloud,
+            storage: Storage::Cloud,
             endpoint: "http://localhost:50051".to_string(),
             repository,
             bench_threshold: 5.0,

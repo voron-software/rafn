@@ -13,6 +13,7 @@ How rafn is built and why.
 
 Task-oriented how-tos.
 
+- [Local use and the cloud](guides/local-and-cloud.md): where snapshots are kept, how `rafn bench` picks a baseline, and moving local history to the cloud.
 - [Authentication](guides/authentication.md): API keys, keyless GitHub Actions OIDC, and what refusal messages mean.
 - [GitHub Actions](guides/github-actions.md): the composite action: what it runs per event, its inputs and output.
 - [Comparing commits](guides/comparing-commits.md): `rafn compare`'s output formats and exit codes.

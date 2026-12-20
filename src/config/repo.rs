@@ -19,10 +19,15 @@ use super::RepositoryRef;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum BackendType {
+    /// The rafn cloud service when a credential is available (`RAFN_API_KEY`,
+    /// or the GitHub Actions OIDC token), otherwise the local `.rafn/`
+    /// directory. Lets rafn work with no account and no configuration, and
+    /// switch to the cloud by providing a credential.
+    #[default]
+    Auto,
     /// Store and read snapshots from the local `.rafn/` directory.
     Local,
     /// Push snapshots to and read history from the rafn cloud service.
-    #[default]
     Cloud,
 }
 
@@ -205,9 +210,9 @@ mod tests {
     }
 
     #[test]
-    fn test_default_is_cloud() {
+    fn test_default_is_auto() {
         let cfg = RepoConfig::default();
-        assert_eq!(cfg.backend.backend_type, BackendType::Cloud);
+        assert_eq!(cfg.backend.backend_type, BackendType::Auto);
         assert!(cfg.cloud_api_url().is_none());
     }
 
@@ -228,6 +233,13 @@ mod tests {
 
         let cfg = RepoConfig::build_with_env(None, env_source)?;
         assert!(!toml::to_string_pretty(&cfg)?.contains("supersecret"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_auto_backend() -> Result<()> {
+        let cfg: RepoConfig = toml::from_str("[backend]\ntype = \"auto\"\n")?;
+        assert_eq!(cfg.backend.backend_type, BackendType::Auto);
         Ok(())
     }
 
@@ -335,7 +347,7 @@ type = "remote"
     #[test]
     fn test_build_with_no_file_uses_defaults() -> Result<()> {
         let cfg = RepoConfig::build(None)?;
-        assert_eq!(cfg.backend.backend_type, BackendType::Cloud);
+        assert_eq!(cfg.backend.backend_type, BackendType::Auto);
         assert!(cfg.project_repository().is_none());
         Ok(())
     }

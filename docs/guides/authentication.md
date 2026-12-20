@@ -1,12 +1,12 @@
 # Authentication
 
-`rafn push`, `rafn trend` and `rafn compare` talk to the rafn cloud service, which requires a credential. rafn picks one in this order:
+`rafn push` always talks to the rafn cloud service, and `rafn trend` and `rafn compare` do when the backend is the cloud (see [Local use and the cloud](local-and-cloud.md)). The service requires a credential. rafn picks one in this order:
 
 1. The API key in `RAFN_API_KEY`, if set. An explicit key always wins, even in GitHub Actions.
 2. In GitHub Actions, the workflow's OIDC token, if the job has `permissions: id-token: write`. No secret is involved.
 3. Otherwise rafn stops with an error that says how to provide one.
 
-`rafn bench` and `rafn bisect` run entirely locally, and with `[backend] type = "local"` nothing needs a credential. `rafn push --dry-run` does not need one either, because it never contacts the service.
+`rafn bench` and `rafn bisect` run entirely locally. With no credential and no `[backend] type`, `rafn trend` and `rafn compare` read local snapshots, so only `rafn push` needs one. `rafn push --dry-run` does not need one either, because it never contacts the service.
 
 [Credential handling](../architecture/credential-handling.md) describes how this works inside rafn.
 
