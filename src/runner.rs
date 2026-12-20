@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use std::io::{BufRead, BufReader};
 use std::process::{Command, ExitStatus, Stdio};
-use tracing::{Level, enabled, error, info};
+use tracing::{Level, enabled, error};
 
 use crate::framework::ProcessCommand;
 
@@ -43,7 +43,7 @@ pub fn run_benchmark(command: &ProcessCommand) -> Result<RunResult> {
         for line in reader.lines() {
             match line {
                 Ok(line) => {
-                    info!("{line}");
+                    echo_child_line(&line);
                     captured.push_str(&line);
                     captured.push('\n');
                 }
@@ -60,7 +60,7 @@ pub fn run_benchmark(command: &ProcessCommand) -> Result<RunResult> {
         for line in reader.lines() {
             match line {
                 Ok(line) => {
-                    info!("{line}");
+                    echo_child_line(&line);
                     captured.push_str(&line);
                     captured.push('\n');
                 }
@@ -81,13 +81,25 @@ pub fn run_benchmark(command: &ProcessCommand) -> Result<RunResult> {
     })
 }
 
-/// Re-emit captured child stderr at ERROR level when the INFO stream that
-/// carried it live is filtered out.
+/// Show one line of the benchmark's own output as it printed it, without a
+/// log-level prefix, so it reads the same as running the benchmark directly.
+/// Goes to stderr: rafn's stdout carries its own results. Hidden when INFO is
+/// filtered out (`RUST_LOG=warn`), as rafn's own progress lines are.
+// The child's output is the point here, not diagnostics: print it verbatim.
+#[allow(clippy::print_stderr)]
+fn echo_child_line(line: &str) {
+    if enabled!(Level::INFO) {
+        eprintln!("{line}");
+    }
+}
+
+/// Re-emit captured child stderr at ERROR level when INFO, which echoes it
+/// live, is filtered out.
 ///
-/// Child output streams at INFO, so a run under `RUST_LOG=warn` or stricter
-/// would otherwise report only an exit code and drop the compiler or benchmark
-/// diagnostics explaining the failure. Nothing is re-emitted when INFO is
-/// enabled, since the lines have already been logged once.
+/// A run under `RUST_LOG=warn` or stricter would otherwise report only an
+/// exit code and drop the compiler or benchmark diagnostics explaining the
+/// failure. Nothing is re-emitted when INFO is enabled, since the lines have
+/// already been shown once.
 pub fn replay_stderr_on_failure(stderr: &str) {
     if enabled!(Level::INFO) {
         return;

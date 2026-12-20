@@ -28,7 +28,7 @@ use super::channel::ServiceUrlError;
 use super::*;
 use crate::config::fake_endpoint::{FakeEndpoint, Reply as TokenReply};
 use crate::config::{
-    ActionsTokenError, ApiKey, ApiKeyError, BackendType, CredentialError, CredentialSource,
+    ActionsTokenError, ApiKey, ApiKeyError, CredentialError, CredentialSource, Storage,
 };
 use crate::proto::pb::{
     GetBenchmarkTrendResponse, GetCommitBenchmarksResponse, GetRepositoryTrendsResponse,
@@ -275,7 +275,7 @@ fn repository() -> RepositoryRef {
 
 fn effective(endpoint: &str) -> EffectiveConfig {
     EffectiveConfig {
-        backend_type: BackendType::Cloud,
+        storage: Storage::Cloud,
         endpoint: endpoint.to_string(),
         repository: Some(repository()),
         bench_threshold: 5.0,

@@ -2,15 +2,36 @@
 //! (`~/.config/rafn/config.toml`) merged over compiled defaults, plus git
 //! auto-detection for the repository identity.
 
-use super::{BackendType, Config, RepoConfig, RepositoryRef};
+use super::{BackendType, Config, CredentialSource, RepoConfig, RepositoryRef};
 use crate::git;
+
+/// Where snapshots are read from, with `[backend] type = "auto"` decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Storage {
+    /// The `.rafn/snapshots` directory.
+    Local,
+    /// The rafn cloud service.
+    Cloud,
+}
+
+impl Storage {
+    /// Decide `auto` by whether the environment offers a credential.
+    pub fn from_backend(backend_type: BackendType, credential_offered: bool) -> Self {
+        match backend_type {
+            BackendType::Local => Self::Local,
+            BackendType::Cloud => Self::Cloud,
+            BackendType::Auto if credential_offered => Self::Cloud,
+            BackendType::Auto => Self::Local,
+        }
+    }
+}
 
 /// Resolved configuration values after applying the precedence
 /// repo-level > user-level > compiled defaults (and, for the repository
 /// identity, git auto-detection as the final fallback).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EffectiveConfig {
-    pub backend_type: BackendType,
+    pub storage: Storage,
     pub endpoint: String,
     pub repository: Option<RepositoryRef>,
     pub bench_threshold: f64,
@@ -21,19 +42,23 @@ impl EffectiveConfig {
     /// repository identity falling back to git auto-detection when absent
     /// from `rafn.toml`.
     pub fn resolve(repo: &RepoConfig, user: &Config) -> Self {
-        Self::resolve_with_git_repository(repo, user, git::detect_repository())
+        let mut effective = Self::resolve_with_git_repository(repo, user, git::detect_repository());
+        effective.storage =
+            Storage::from_backend(repo.backend.backend_type, CredentialSource::is_offered());
+        effective
     }
 
     /// Same as [`resolve`](Self::resolve), but with the git-detected
     /// repository injected rather than shelled out to `git`. Used by tests
     /// to exercise the fallback without depending on a real repository.
+    /// `auto` resolves to local here, as if no credential were offered.
     fn resolve_with_git_repository(
         repo: &RepoConfig,
         user: &Config,
         git_repository: Option<RepositoryRef>,
     ) -> Self {
         Self {
-            backend_type: repo.backend.backend_type,
+            storage: Storage::from_backend(repo.backend.backend_type, false),
             endpoint: repo
                 .cloud_api_url()
                 .map(str::to_string)
@@ -96,13 +121,37 @@ mod tests {
     }
 
     #[test]
-    fn backend_type_comes_from_repo_config() {
+    fn storage_comes_from_repo_config() {
         let mut repo = RepoConfig::default();
-        repo.backend.backend_type = BackendType::Local;
+        repo.backend.backend_type = BackendType::Cloud;
         let user = Config::default();
 
         let effective = EffectiveConfig::resolve_with_git_repository(&repo, &user, None);
-        assert_eq!(effective.backend_type, BackendType::Local);
+        assert_eq!(effective.storage, Storage::Cloud);
+    }
+
+    #[test]
+    fn auto_uses_the_cloud_only_when_a_credential_is_offered() {
+        assert_eq!(
+            Storage::from_backend(BackendType::Auto, true),
+            Storage::Cloud
+        );
+        assert_eq!(
+            Storage::from_backend(BackendType::Auto, false),
+            Storage::Local
+        );
+    }
+
+    #[test]
+    fn explicit_backend_ignores_whether_a_credential_is_offered() {
+        assert_eq!(
+            Storage::from_backend(BackendType::Local, true),
+            Storage::Local
+        );
+        assert_eq!(
+            Storage::from_backend(BackendType::Cloud, false),
+            Storage::Cloud
+        );
     }
 
     #[test]

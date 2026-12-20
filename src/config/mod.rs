@@ -18,7 +18,7 @@ mod user;
 pub use actions_token::{ActionsToken, ActionsTokenError, ActionsTokenRequest};
 pub use api_key::{API_KEY_ENV, ApiKey, ApiKeyError};
 pub use credential::{Credential, CredentialError, CredentialKind, CredentialSource};
-pub use effective::EffectiveConfig;
+pub use effective::{EffectiveConfig, Storage};
 pub use repo::{BackendSection, BackendType, BenchConfig, CloudConfig, ProjectConfig, RepoConfig};
 pub use repository::RepositoryRef;
 pub use user::{Config, UserCloudConfig};

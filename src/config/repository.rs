@@ -26,7 +26,28 @@ impl fmt::Display for RepositoryRef {
     }
 }
 
+/// Forge recorded for results taken without a repository identity.
+const UNPUBLISHED_FORGE: &str = "local";
+
 impl RepositoryRef {
+    /// Placeholder identity for results that stay on this machine, so a
+    /// project with no git remote and no `[project.repository]` still works
+    /// locally. `rafn push` replaces it with the real identity, which by then
+    /// must be known.
+    pub fn unpublished() -> Self {
+        Self {
+            forge: UNPUBLISHED_FORGE.to_string(),
+            owner: UNPUBLISHED_FORGE.to_string(),
+            repository: UNPUBLISHED_FORGE.to_string(),
+        }
+    }
+
+    /// Whether a recorded source names the [`unpublished`](Self::unpublished)
+    /// placeholder rather than a real repository.
+    pub fn is_unpublished_source(source: &pb::SourceInformation) -> bool {
+        source.forge == UNPUBLISHED_FORGE
+    }
+
     pub fn to_proto(&self) -> pb::RepositoryReference {
         pb::RepositoryReference {
             forge: self.forge.clone(),

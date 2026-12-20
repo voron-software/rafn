@@ -17,16 +17,24 @@ A benchmark run in CI shows numbers for one commit, not whether a change made th
 
 ## Quickstart
 
-From the directory of a project that uses one of the supported frameworks, keep snapshots on disk with the local backend:
+From the directory of a project that uses one of the supported frameworks. No account or configuration is needed:
 
 ```sh
-printf '[backend]\ntype = "local"\n' > rafn.toml
-rafn bench        # runs the benchmarks and saves a snapshot for the current commit
-# change the code, commit, then
-rafn bench        # compares against the previous commit's snapshot and reports regressions
+rafn bench        # runs the benchmarks and saves a snapshot of the current commit
+# change the code and commit, then
+rafn bench        # compares with the earlier commit's snapshot and reports regressions
 ```
 
-To upload snapshots to the rafn cloud service for trends and commit-to-commit comparison, switch to the cloud backend and provide a credential as described in the [authentication guide](https://github.com/voron-software/rafn/blob/main/docs/guides/authentication.md).
+Snapshots stay in `.rafn/snapshots`. `rafn trend`, `rafn compare` and `rafn bisect` work on them locally. `rafn init` writes a `rafn.toml` with the settings you may want to change.
+
+To move to the rafn cloud service for shared history and pull request comparisons, provide a credential and upload the snapshots you have:
+
+```sh
+export RAFN_API_KEY=<your key>
+rafn push --all
+```
+
+[Local use and the cloud](https://github.com/voron-software/rafn/blob/main/docs/guides/local-and-cloud.md) explains where snapshots are kept and how rafn picks a baseline.
 
 ## Documentation
 

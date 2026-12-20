@@ -14,7 +14,7 @@ use clap::Args;
 use tracing::{error, info};
 
 use crate::comparison::{self, Report};
-use crate::config::{BackendType, Config, EffectiveConfig, RepoConfig};
+use crate::config::{Config, EffectiveConfig, RepoConfig, Storage};
 use crate::git;
 use crate::store::{self, Backend, MissingSnapshot, RemoteBackend, SelectedBackend};
 
@@ -110,9 +110,9 @@ impl CompareCommand {
         let base = git::resolve_commit(&base).context("Invalid --base")?;
         let head = git::resolve_commit(&head).context("Invalid --head")?;
 
-        let backend = match effective.backend_type {
-            BackendType::Local => SelectedBackend::Local(store::local_backend(&repo_config)),
-            BackendType::Cloud => {
+        let backend = match effective.storage {
+            Storage::Local => SelectedBackend::Local(store::local_backend(&repo_config)),
+            Storage::Cloud => {
                 SelectedBackend::Remote(RemoteBackend::from_effective(effective).await?)
             }
         };

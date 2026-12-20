@@ -1,8 +1,9 @@
-//! `rafn init` — scaffold a repo for cloud-backed benchmark tracking.
+//! `rafn init` — scaffold `rafn.toml` for a project.
 //!
-//! Cloud is the compiled default backend (`src/config/repo.rs`), so this
-//! writes just enough `rafn.toml` to make that explicit; local-first
-//! scaffolding is out of scope for this command.
+//! The file leaves `[backend] type` at its `auto` default, so the project
+//! works locally with no account and moves to the cloud once a credential is
+//! provided, without editing the file. It documents the settings a user is
+//! likely to change, commented out at their defaults.
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
@@ -11,8 +12,19 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::config::RepoConfig;
+use crate::framework;
 
-const RAFN_TOML_CONTENTS: &str = "[backend]\ntype = \"cloud\"\n";
+const RAFN_TOML_CONTENTS: &str = r#"# rafn: https://github.com/voron-software/rafn
+#
+# Snapshots are kept in .rafn/snapshots. When RAFN_API_KEY is set (or in GitHub
+# Actions with `id-token: write`), rafn uses the rafn cloud instead.
+#
+# [backend]
+# type = "auto"   # or "local" to never use the cloud, "cloud" to always use it
+#
+# [bench]
+# threshold = 5.0   # percent slower that counts as a regression
+"#;
 const GITIGNORE_ENTRY: &str = ".rafn/snapshots";
 
 #[derive(Args, Debug)]
@@ -41,7 +53,7 @@ fn init_in(dir: &Path) -> Result<()> {
     let rafn_toml_path = dir.join("rafn.toml");
     fs::write(&rafn_toml_path, RAFN_TOML_CONTENTS)
         .with_context(|| format!("Failed to write {}", rafn_toml_path.display()))?;
-    println!("Created rafn.toml (backend: cloud)");
+    println!("Created rafn.toml");
 
     if is_git_repo(dir) {
         if update_gitignore(dir)? {
@@ -51,7 +63,18 @@ fn init_in(dir: &Path) -> Result<()> {
         println!("Not inside a git repository; skipping .gitignore update");
     }
 
-    println!("\nRun `rafn bench` to record benchmark results.");
+    match framework::detect_framework_from(dir.to_path_buf(), &[]) {
+        Ok(found) => println!("Found {} benchmarks.", found.framework),
+        Err(err) => println!("No supported benchmarks found yet: {err:#}"),
+    }
+
+    println!(
+        "\nNext:\n  \
+         rafn bench    run the benchmarks and save a snapshot of this commit\n  \
+         git commit    commit rafn.toml and your next change\n  \
+         rafn bench    after the next commit: compare with this one\n\n\
+         To use the rafn cloud later: set RAFN_API_KEY and run `rafn push --all`."
+    );
     Ok(())
 }
 
@@ -112,12 +135,35 @@ mod tests {
     }
 
     #[test]
-    fn test_creates_rafn_toml_with_cloud_backend() -> Result<()> {
+    fn test_creates_rafn_toml_that_leaves_the_backend_on_auto() -> Result<()> {
         let dir = tempfile::tempdir()?;
         init_in(dir.path())?;
 
         let contents = fs::read_to_string(dir.path().join("rafn.toml"))?;
-        assert_eq!(contents, "[backend]\ntype = \"cloud\"\n");
+        assert_eq!(contents, RAFN_TOML_CONTENTS);
+        let parsed: RepoConfig = toml::from_str(&contents)?;
+        assert_eq!(
+            parsed.backend.backend_type,
+            crate::config::BackendType::Auto
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_commented_settings_parse_when_uncommented() -> Result<()> {
+        // Settings are the commented lines that hold a table or a `key = value`.
+        let uncommented: String = RAFN_TOML_CONTENTS
+            .lines()
+            .filter_map(|line| line.strip_prefix("# "))
+            .filter(|line| line.starts_with('[') || line.contains(" = "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let parsed: RepoConfig = toml::from_str(&uncommented)?;
+        assert_eq!(
+            parsed.backend.backend_type,
+            crate::config::BackendType::Auto
+        );
+        assert_eq!(parsed.bench_threshold(), 5.0);
         Ok(())
     }
 
