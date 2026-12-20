@@ -168,6 +168,24 @@ impl CredentialSource {
         Err(ApiKeyError::Missing.into())
     }
 
+    /// Whether the environment offers a credential at all: `RAFN_API_KEY` is
+    /// set (even to a value [`from_env`](Self::from_env) would then reject, so
+    /// a broken key fails loudly instead of silently falling back to local
+    /// snapshots), or the GitHub Actions runner exposes an OIDC token. Decides
+    /// where `[backend] type = "auto"` keeps snapshots.
+    pub fn is_offered() -> bool {
+        Self::is_offered_by(|name| std::env::var(name))
+    }
+
+    /// [`is_offered`](Self::is_offered) over an arbitrary variable lookup.
+    pub fn is_offered_by(lookup: impl Fn(&str) -> Result<String, VarError>) -> bool {
+        if !matches!(lookup(API_KEY_ENV), Err(VarError::NotPresent)) {
+            return true;
+        }
+        let present = |name: &str| lookup(name).is_ok_and(|value| !value.trim().is_empty());
+        present(REQUEST_URL_ENV) && present(REQUEST_TOKEN_ENV)
+    }
+
     /// Obtain the credential. Free for an API key; for an Actions token this
     /// is the single network request, made once per CLI invocation: the token
     /// lives for minutes and the CLI for seconds.
@@ -234,6 +252,31 @@ mod tests {
     fn lookup(vars: &[(String, String)]) -> impl Fn(&str) -> Result<String, VarError> + use<> {
         let pairs: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         env(&pairs)
+    }
+
+    #[test]
+    fn a_credential_is_offered_by_an_api_key_or_the_runners_token_variables() {
+        assert!(CredentialSource::is_offered_by(env(&[(API_KEY_ENV, KEY)])));
+        // A key that will be rejected still counts, so it fails loudly.
+        assert!(CredentialSource::is_offered_by(env(&[(API_KEY_ENV, "")])));
+        assert!(CredentialSource::is_offered_by(env(&[
+            (REQUEST_URL_ENV, "https://token.example"),
+            (REQUEST_TOKEN_ENV, REQUEST_TOKEN),
+        ])));
+    }
+
+    #[test]
+    fn no_credential_is_offered_without_a_key_or_a_usable_token_request() {
+        assert!(!CredentialSource::is_offered_by(env(&[])));
+        // A fork pull request: in Actions, but with no token to request.
+        assert!(!CredentialSource::is_offered_by(env(&[(
+            ACTIONS_ENV,
+            "true"
+        )])));
+        assert!(!CredentialSource::is_offered_by(env(&[
+            (REQUEST_URL_ENV, "https://token.example"),
+            (REQUEST_TOKEN_ENV, " "),
+        ])));
     }
 
     #[tokio::test]

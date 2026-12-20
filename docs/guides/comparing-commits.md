@@ -1,6 +1,6 @@
 # Comparing commits
 
-`rafn compare` compares the benchmark results of two commits, from the local snapshots or the rafn cloud service depending on `[backend] type`:
+`rafn compare` compares the benchmark results of two commits, from the local snapshots or the rafn cloud service depending on the [backend](local-and-cloud.md#backend):
 
 ```sh
 rafn compare --base main --head HEAD

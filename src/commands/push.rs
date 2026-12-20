@@ -1,14 +1,18 @@
-//! `rafn push` — upload local snapshots to the remote gRPC service.
+//! `rafn push` — upload local snapshots to the rafn cloud service.
 //!
-//! When `[backend] type = "local"` is set in `rafn.toml`, this command is a
-//! no-op (snapshots are intended to stay local only).
+//! Pushing always means the cloud, whatever `[backend] type = "auto"` would
+//! read from, so it needs a credential. When `[backend] type = "local"` is set
+//! in `rafn.toml`, this command is a no-op (snapshots are meant to stay local).
+//! `rafn push --all` uploads every local snapshot, which is how a project that
+//! started locally moves its history to the cloud.
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use clap::Args;
 use tracing::{error, info, warn};
 
-use crate::config::{BackendType, RepoConfig};
+use crate::config::{BackendType, Config, EffectiveConfig, RepoConfig, RepositoryRef};
 use crate::git;
+use crate::proto::pb::BenchmarkSet;
 use crate::store;
 
 #[derive(Args, Debug)]
@@ -33,9 +37,15 @@ impl PushCommand {
         let repo_config = RepoConfig::load()?;
 
         if repo_config.backend.backend_type == BackendType::Local {
-            info!("Backend is set to \"local\" — nothing to push.");
+            info!(
+                "rafn.toml sets `type = \"local\"` under [backend], so snapshots stay on \
+                 this machine. To upload them, remove that line, set RAFN_API_KEY, and run \
+                 `rafn push --all`."
+            );
             return Ok(());
         }
+        let user_config = Config::load().unwrap_or_default();
+        let repository = EffectiveConfig::resolve(&repo_config, &user_config).repository;
 
         let local_store = store::local_backend(&repo_config);
         // Built up front so a missing credential or bad API URL fails before
@@ -86,7 +96,7 @@ impl PushCommand {
         let mut failed_commits = Vec::new();
         for commit in &commits {
             let benchmark_sets = match local_store.load(commit)? {
-                Some(b) => b,
+                Some(b) => with_repository(b, repository.as_ref())?,
                 None => {
                     warn!("No snapshot found for commit {commit}, skipping");
                     continue;
@@ -130,5 +140,81 @@ impl PushCommand {
         }
 
         Ok(())
+    }
+}
+
+/// Fill in the repository identity of sets recorded without one (see
+/// [`RepositoryRef::unpublished`]). Sets that name a repository keep it.
+fn with_repository(
+    mut sets: Vec<BenchmarkSet>,
+    repository: Option<&RepositoryRef>,
+) -> Result<Vec<BenchmarkSet>> {
+    for source in sets.iter_mut().filter_map(|set| set.source.as_mut()) {
+        if !RepositoryRef::is_unpublished_source(source) {
+            continue;
+        }
+        let repository = repository.context(
+            "These snapshots were taken without a repository identity. Add a git remote \
+             named origin, or set [project.repository] in rafn.toml, then push again.",
+        )?;
+        source.forge.clone_from(&repository.forge);
+        source.owner.clone_from(&repository.owner);
+        source.repository.clone_from(&repository.repository);
+    }
+    Ok(sets)
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Result;
+
+    use super::*;
+    use crate::proto::benchmark::benchmark_set;
+
+    fn repository(owner: &str) -> RepositoryRef {
+        RepositoryRef {
+            forge: "github.com".to_string(),
+            owner: owner.to_string(),
+            repository: "widgets".to_string(),
+        }
+    }
+
+    fn set_for(repository: &RepositoryRef) -> BenchmarkSet {
+        benchmark_set(
+            repository,
+            "3aa1aaeb3bda42cee1be288ae596b3b6c5e2d98a",
+            None,
+            "run".to_string(),
+            prost_types::Timestamp::default(),
+            "rust",
+            "criterion",
+            Vec::new(),
+        )
+    }
+
+    fn owner(set: &BenchmarkSet) -> Option<&str> {
+        set.source.as_ref().map(|source| source.owner.as_str())
+    }
+
+    #[test]
+    fn fills_in_the_repository_of_unpublished_sets() -> Result<()> {
+        let sets = vec![set_for(&RepositoryRef::unpublished())];
+        let sets = with_repository(sets, Some(&repository("acme")))?;
+        assert_eq!(sets.first().and_then(owner), Some("acme"));
+        Ok(())
+    }
+
+    #[test]
+    fn keeps_the_repository_a_set_already_names() -> Result<()> {
+        let sets = vec![set_for(&repository("recorded"))];
+        let sets = with_repository(sets, Some(&repository("configured")))?;
+        assert_eq!(sets.first().and_then(owner), Some("recorded"));
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_unpublished_sets_without_a_repository() {
+        let sets = vec![set_for(&RepositoryRef::unpublished())];
+        assert!(with_repository(sets, None).is_err());
     }
 }

@@ -93,7 +93,13 @@ impl LocalBackend {
         Ok(entries)
     }
 
-    pub fn previous_before(&self, current_commit: &str) -> Result<Option<Vec<BenchmarkSet>>> {
+    /// The most recently saved snapshot of a commit other than
+    /// `current_commit`, with its commit. Only a fallback for when git cannot
+    /// say which commits came before: save order need not follow history.
+    pub fn previous_before(
+        &self,
+        current_commit: &str,
+    ) -> Result<Option<(String, Vec<BenchmarkSet>)>> {
         let previous = self
             .list_commits()?
             .into_iter()
@@ -101,9 +107,20 @@ impl LocalBackend {
             .find(|(commit, _)| commit != current_commit);
 
         match previous {
-            Some((commit, _)) => self.load(&commit),
+            Some((commit, _)) => Ok(self.load(&commit)?.map(|sets| (commit, sets))),
             None => Ok(None),
         }
+    }
+
+    /// The first commit in `history` (newest first) that has a snapshot,
+    /// with the snapshot.
+    pub fn first_saved(&self, history: &[String]) -> Result<Option<(String, Vec<BenchmarkSet>)>> {
+        for commit in history {
+            if let Some(sets) = self.load(commit)? {
+                return Ok(Some((commit.clone(), sets)));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -156,6 +173,10 @@ impl Backend for LocalBackend {
             }
         }
 
+        // Oldest first, keeping the newest `limit` points.
+        data_points.sort_by_key(|point| point.timestamp);
+        let excess = data_points.len().saturating_sub(query.limit as usize);
+        data_points.drain(..excess);
         Ok(data_points)
     }
 
@@ -248,10 +269,40 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(10));
         store.save("commit2", &[make_set("a", 2.0)])?;
 
-        let prev = store
+        let (commit, prev) = store
             .previous_before("commit2")?
             .context("expected a previous commit")?;
+        assert_eq!(commit, "commit1");
         assert_eq!(statistic_mean_ns(&prev[0].benchmarks[0]), Some(1.0));
+        Ok(())
+    }
+
+    #[test]
+    fn first_saved_follows_history_order_not_save_order() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = LocalBackend::with_root(dir.path());
+
+        store.save("parent", &[make_set("a", 1.0)])?;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        // Saved later, but on another branch: not in the history below.
+        store.save("other-branch", &[make_set("a", 9.0)])?;
+
+        let history = ["head", "unsaved", "parent", "grandparent"].map(String::from);
+        let (commit, sets) = store
+            .first_saved(&history)?
+            .context("expected a saved ancestor")?;
+        assert_eq!(commit, "parent");
+        assert_eq!(statistic_mean_ns(&sets[0].benchmarks[0]), Some(1.0));
+        Ok(())
+    }
+
+    #[test]
+    fn first_saved_is_none_without_a_saved_commit() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = LocalBackend::with_root(dir.path());
+        store.save("elsewhere", &[make_set("a", 1.0)])?;
+
+        assert!(store.first_saved(&["head".to_string()])?.is_none());
         Ok(())
     }
 
@@ -294,6 +345,27 @@ mod tests {
 
         assert_eq!(points.len(), 1);
         assert_eq!(points[0].benchmark_name, "kept");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_trend_keeps_the_newest_points_up_to_the_limit() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = LocalBackend::with_root(dir.path());
+
+        store.save("older", &[make_set("a", 1.0)])?;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        store.save("newer", &[make_set("a", 2.0)])?;
+
+        let points = store
+            .trend(TrendQuery {
+                benchmark_name: None,
+                limit: 1,
+            })
+            .await?;
+
+        assert_eq!(points.len(), 1);
+        assert_eq!(points[0].commit_sha, "newer");
         Ok(())
     }
 

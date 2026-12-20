@@ -134,6 +134,53 @@ fn detect_commit_sha() -> Option<CommitSha> {
     }
 }
 
+/// Whether the working tree has uncommitted changes to tracked files that
+/// can affect benchmark results. Untracked files are ignored, since build
+/// output is routinely left untracked, and so are the root `rafn.toml` and
+/// `.gitignore`, which `rafn init` writes. `None` outside a git repository.
+pub fn has_uncommitted_changes() -> Option<bool> {
+    let output = Command::new("git")
+        .args([
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+            "--",
+            ":/",
+            ":(top,exclude)rafn.toml",
+            ":(top,exclude).gitignore",
+        ])
+        .output()
+        .ok()?;
+    output.status.success().then_some(!output.stdout.is_empty())
+}
+
+/// How far back `rafn bench` looks for an earlier commit's snapshot.
+pub const ANCESTOR_SEARCH_LIMIT: usize = 1000;
+
+/// `commit` and up to `limit - 1` of its first-parent ancestors, newest
+/// first. `None` when git cannot walk the history, for example outside a
+/// repository or for a commit a shallow clone does not have.
+pub fn first_parent_history(commit: &str, limit: usize) -> Option<Vec<String>> {
+    let output = Command::new("git")
+        .args(["rev-list", "--first-parent"])
+        .arg(format!("--max-count={limit}"))
+        .arg("--end-of-options")
+        .arg(commit)
+        .output()
+        .ok()?;
+    output.status.success().then(|| {
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::to_string)
+            .collect()
+    })
+}
+
+/// First 12 characters of a commit SHA, for messages and tables.
+pub fn short_sha(sha: &str) -> &str {
+    sha.get(..12).unwrap_or(sha)
+}
+
 /// Absolute path of the git repository root containing the cwd, via
 /// `git rev-parse --show-toplevel`. `None` when not inside a git repo.
 pub fn detect_git_root() -> Option<PathBuf> {

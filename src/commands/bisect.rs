@@ -236,7 +236,10 @@ fn run(request: Request) -> Result<BisectExit> {
     let effective = EffectiveConfig::resolve(&repo_config, &Config::load()?);
     let threshold_pct = request.threshold.unwrap_or(effective.bench_threshold);
     comparison::validate_threshold_pct(threshold_pct)?;
-    let repository = effective.repository.unwrap_or_else(unpublished_repository);
+    // Bisect results never leave the machine.
+    let repository = effective
+        .repository
+        .unwrap_or_else(RepositoryRef::unpublished);
 
     let state_dir = repo.state_dir()?;
     let session_path = state_dir.join(SESSION_FILE);
@@ -566,16 +569,6 @@ fn average_runs(runs: Vec<Vec<SeriesMean>>) -> Vec<SeriesMean> {
             series
         })
         .collect()
-}
-
-/// Series parsers require a repository identity, but bisect results never
-/// leave the machine, so a repository without a remote still works.
-fn unpublished_repository() -> RepositoryRef {
-    RepositoryRef {
-        forge: "local".to_string(),
-        owner: "local".to_string(),
-        repository: "local".to_string(),
-    }
 }
 
 fn reset() -> Result<()> {
