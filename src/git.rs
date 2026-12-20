@@ -121,6 +121,39 @@ fn resolve_commit_in(rev: &str, dir: Option<&std::path::Path>) -> Result<CommitS
         .with_context(|| format!("git resolved `{rev}` to an unexpected object name"))
 }
 
+/// The subject line of `commit`'s message, or `None` when git does not have
+/// the commit (a shallow CI checkout, or no repository at all). GitHub's
+/// synthetic pull request merge commits ("Merge <sha> into <sha>") say
+/// nothing about the change, so they count as having no subject.
+pub fn commit_subject(commit: &str) -> Option<String> {
+    commit_subject_in(commit, None)
+}
+
+fn commit_subject_in(commit: &str, dir: Option<&std::path::Path>) -> Option<String> {
+    let mut git = Command::new("git");
+    if let Some(dir) = dir {
+        git.arg("-C").arg(dir);
+    }
+    let output = git
+        .args(["log", "-1", "--format=%s", "--end-of-options", commit])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let subject = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!subject.is_empty() && !is_synthetic_merge_subject(&subject)).then_some(subject)
+}
+
+fn is_synthetic_merge_subject(subject: &str) -> bool {
+    let mut words = subject.split(' ');
+    matches!(
+        (words.next(), words.next(), words.next(), words.next(), words.next()),
+        (Some("Merge"), Some(a), Some("into"), Some(b), None)
+            if CommitSha::parse(a).is_some() && CommitSha::parse(b).is_some()
+    )
+}
+
 fn detect_commit_sha() -> Option<CommitSha> {
     let output = Command::new("git")
         .args(["rev-parse", "HEAD"])
@@ -269,6 +302,32 @@ mod tests {
         // An annotated tag names a tag object; the commit it points at is meant.
         assert_eq!(repo.resolve("v1")?, repo.first);
         Ok(())
+    }
+
+    #[test]
+    fn commit_subject_reads_the_first_line_and_skips_unknown_commits() -> Result<()> {
+        let repo = Repo::new()?;
+        let dir = Some(repo.dir.path());
+        assert_eq!(
+            commit_subject_in(&repo.first, dir).as_deref(),
+            Some("first")
+        );
+        assert_eq!(commit_subject_in("HEAD", dir).as_deref(), Some("second"));
+        assert_eq!(commit_subject_in(SHA1, dir), None);
+        Ok(())
+    }
+
+    #[test]
+    fn synthetic_pull_request_merge_subjects_are_skipped() {
+        let merge = format!("Merge {SHA1} into {}", "b".repeat(40));
+        assert!(is_synthetic_merge_subject(&merge));
+        for subject in [
+            "Merge branch 'main' into feature",
+            "Merge pull request #12 from owner/branch",
+            &format!("Merge {SHA1} into main"),
+        ] {
+            assert!(!is_synthetic_merge_subject(subject), "{subject:?}");
+        }
     }
 
     #[test]

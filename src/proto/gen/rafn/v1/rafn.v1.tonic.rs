@@ -11,6 +11,12 @@ pub mod benchmark_service_client {
     use tonic::codegen::*;
     use tonic::codegen::http::Uri;
     /** Primary gRPC service for the benchmark storage backend.
+
+ Every RPC is scoped to the organization that owns the caller's API key, sent
+ as the `authorization: Bearer <key>` metadata entry. Callers cannot name a
+ tenant: results are stored under, and read from, the key's organization
+ only. A call without a valid key fails with UNAUTHENTICATED. Clients may
+ also send `x-rafn-client-version` to identify their release.
 */
     #[derive(Debug, Clone)]
     pub struct BenchmarkServiceClient<T> {

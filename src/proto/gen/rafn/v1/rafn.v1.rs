@@ -96,10 +96,10 @@ pub struct MachineInformation {
 /// Git commit included in the source graph.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Commit {
-    /// Commit SHA for this graph node.
+    /// Full commit SHA for this graph node.
     #[prost(string, tag="1")]
     pub commit_sha: ::prost::alloc::string::String,
-    /// Parent commit SHAs for this commit.
+    /// Full parent commit SHAs for this commit.
     #[prost(string, repeated, tag="2")]
     pub parent_shas: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// Git committer timestamp (UTC). Prefer committer time over author time
@@ -144,6 +144,8 @@ pub struct SourceInformation {
     #[prost(string, tag="3")]
     pub repository: ::prost::alloc::string::String,
     /// Commit SHA benchmarked by this run.
+    /// Must be the full SHA (40 or 64 lowercase hex digits): abbreviated
+    /// hashes and refs are rejected with INVALID_ARGUMENT, so resolve them first.
     #[prost(string, tag="4")]
     pub commit_sha: ::prost::alloc::string::String,
     /// Commit graph around the benchmarked commit.
@@ -158,6 +160,10 @@ pub struct SourceInformation {
     /// True when the benchmarked worktree had uncommitted changes.
     #[prost(bool, tag="8")]
     pub dirty: bool,
+    /// Subject line of the benchmarked commit's message, when known. Lets
+    /// people find the commit by what it changed.
+    #[prost(string, optional, tag="9")]
+    pub commit_message: ::core::option::Option<::prost::alloc::string::String>,
 }
 /// Continuous integration metadata for a benchmark run.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -180,6 +186,9 @@ pub struct CiInformation {
     /// URL for the CI run or job.
     #[prost(string, optional, tag="6")]
     pub run_url: ::core::option::Option<::prost::alloc::string::String>,
+    /// Title of the pull request or merge request, when known.
+    #[prost(string, optional, tag="7")]
+    pub pull_request_title: ::core::option::Option<::prost::alloc::string::String>,
 }
 /// Location in source code associated with a benchmark.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -567,6 +576,8 @@ pub struct GetCommitBenchmarksRequest {
     #[prost(message, optional, tag="1")]
     pub repository: ::core::option::Option<RepositoryReference>,
     /// Commit SHA to fetch benchmark sets for.
+    /// Must be the full SHA (40 or 64 lowercase hex digits): abbreviated
+    /// hashes and refs are rejected with INVALID_ARGUMENT, so resolve them first.
     #[prost(string, tag="2")]
     pub commit_sha: ::prost::alloc::string::String,
     /// Optional metric name filter. When unset, all metrics are returned.
@@ -697,9 +708,13 @@ pub struct CompareCommitsRequest {
     #[prost(message, optional, tag="1")]
     pub repository: ::core::option::Option<RepositoryReference>,
     /// Base commit SHA (the "before").
+    /// Must be the full SHA (40 or 64 lowercase hex digits): abbreviated
+    /// hashes and refs are rejected with INVALID_ARGUMENT, so resolve them first.
     #[prost(string, tag="2")]
     pub base_commit_sha: ::prost::alloc::string::String,
     /// Head commit SHA (the "after").
+    /// Must be the full SHA (40 or 64 lowercase hex digits): abbreviated
+    /// hashes and refs are rejected with INVALID_ARGUMENT, so resolve them first.
     #[prost(string, tag="3")]
     pub head_commit_sha: ::prost::alloc::string::String,
     /// Minimum absolute percent change for a series to be classified as

@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::config::{Config, EffectiveConfig, RepoConfig};
 use crate::proto::benchmark::timestamp_now;
-use crate::{comparison, discovery, framework, git, ingest, runner, store};
+use crate::{ci, comparison, discovery, framework, git, ingest, runner, store};
 
 #[derive(Args, Debug)]
 pub struct BenchCommand {
@@ -89,7 +89,7 @@ impl BenchCommand {
         let run_uuid = Uuid::new_v4().to_string();
         let run_started_at = timestamp_now();
 
-        let benchmark_sets = ingest::parse_discovered(
+        let mut benchmark_sets = ingest::parse_discovered(
             &discovered,
             &repository,
             &commit,
@@ -101,6 +101,8 @@ impl BenchCommand {
         if benchmark_sets.is_empty() {
             bail!("No benchmarks could be parsed from discovered result files");
         }
+
+        ci::annotate(&mut benchmark_sets, git::commit_subject(&commit));
 
         // Save the snapshot.
         let local_store = store::local_backend(&repo_config);

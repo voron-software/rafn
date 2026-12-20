@@ -119,6 +119,7 @@ pub fn benchmark_set(
             branch,
             tag: None,
             dirty: false,
+            commit_message: None,
         }),
         toolset: Some(pb::ToolsetInformation {
             language: language_enum(language) as i32,
