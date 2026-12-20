@@ -12,20 +12,20 @@ pub struct ConfigCommand {
 
 #[derive(Subcommand, Debug)]
 pub enum ConfigSubcommand {
-    /// Initialize configuration file
+    /// Create the user configuration file
     Init,
-    /// Show current configuration
+    /// Show the user configuration
     Show,
     /// Set a configuration value
     Set {
-        /// Configuration key (cloud.api_url)
+        /// Key, such as cloud.api_url
         key: String,
         /// Configuration value
         value: String,
     },
     /// Get a configuration value
     Get {
-        /// Configuration key
+        /// Key, such as cloud.api_url
         key: String,
     },
 }
@@ -62,7 +62,7 @@ impl ConfigCommand {
                 let config = Config::load()?;
                 match config.get(&key) {
                     Some(value) => println!("{}", value),
-                    None => println!("(not set)"),
+                    None => anyhow::bail!("Unknown configuration key: {key}"),
                 }
             }
         }

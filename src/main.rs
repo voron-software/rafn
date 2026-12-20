@@ -16,7 +16,7 @@ use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
 #[command(name = "rafn")]
-#[command(about = "Lightweight benchmark uploader")]
+#[command(about = "Run, store and compare benchmarks")]
 #[command(version)]
 struct Cli {
     #[command(subcommand)]
@@ -25,13 +25,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Scaffold a repo for cloud-backed benchmark tracking
+    /// Create rafn.toml for this repository
     Init(InitCommand),
 
     /// Run benchmarks, save a local snapshot, and show regressions
     Bench(BenchCommand),
 
-    /// Upload local snapshots to the remote server
+    /// Upload local snapshots to the Rafn API
     Push(PushCommand),
 
     /// Show benchmark history over time
@@ -47,7 +47,7 @@ enum Commands {
     #[command(name = "bisect-step", hide = true)]
     BisectStep(BisectStepCommand),
 
-    /// Manage configuration
+    /// Manage your user configuration (API URL)
     Config(ConfigCommand),
 }
 
@@ -87,5 +87,8 @@ fn init_tracing() {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .without_time()
+        // `ERROR rafn::commands::compare:` tells a user nothing the message
+        // does not; the level is enough.
+        .with_target(false)
         .init();
 }
