@@ -23,7 +23,7 @@ pub struct TrendCommand {
     #[arg(short, long, default_value = "table")]
     format: OutputFormat,
 
-    /// Show at most this many data points
+    /// Show at most this many data points per benchmark
     #[arg(short, long, default_value = "50")]
     limit: u32,
 }

@@ -97,7 +97,11 @@ impl BenchCommand {
         let commit_given = self.commit.is_some();
         let (commit, branch) = git::GitInfo::resolve(self.commit, self.branch);
         let commit = commit?.to_string();
-        let dirty = git::has_uncommitted_changes().unwrap_or(false);
+        let dirty = repo_config
+            .project_root
+            .as_deref()
+            .and_then(git::has_uncommitted_changes)
+            .unwrap_or(false);
         // Results of uncommitted code are not results of the commit: saving
         // them under it would make them the baseline for the next commit. CI
         // checkouts are kept as they are, even when the build touched a
@@ -176,23 +180,23 @@ impl BenchCommand {
 /// ancestor with a snapshot, or `commit`'s own snapshot when this run was not
 /// saved (uncommitted changes are compared with the commit they started from).
 /// Falls back to the most recently saved other commit when git cannot walk
-/// the history.
+/// the history, or when a shallow clone's history holds no saved commit.
 fn baseline(
     local_store: &store::LocalBackend,
     commit: &str,
     saved: bool,
 ) -> Result<Option<(String, Vec<BenchmarkSet>)>> {
-    match git::first_parent_history(commit, git::ANCESTOR_SEARCH_LIMIT) {
-        Some(history) => {
-            let skip = usize::from(saved);
-            local_store.first_saved(history.get(skip..).unwrap_or_default())
+    if let Some(history) = git::first_parent_history(commit, git::ANCESTOR_SEARCH_LIMIT) {
+        let skip = usize::from(saved);
+        let found = local_store.first_saved(history.get(skip..).unwrap_or_default())?;
+        if found.is_some() || !git::is_shallow() {
+            return Ok(found);
         }
-        None if saved => local_store.previous_before(commit),
-        None => match local_store.load(commit)? {
-            Some(sets) => Ok(Some((commit.to_string(), sets))),
-            None => local_store.previous_before(commit),
-        },
     }
+    if !saved && let Some(sets) = local_store.load(commit)? {
+        return Ok(Some((commit.to_string(), sets)));
+    }
+    local_store.previous_before(commit)
 }
 
 /// Whether this runs in CI, by the `CI` variable most CI systems set.

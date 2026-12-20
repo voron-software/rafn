@@ -22,11 +22,11 @@ A project with no git remote and no `[project.repository]` still works locally. 
 
 ## Which snapshot `rafn bench` compares with
 
-`rafn bench` compares with the snapshot of the nearest earlier commit on the current commit's first-parent history, so switching branches or benchmarking commits out of order does not change the baseline. It looks back up to 1,000 commits. When git cannot walk the history, for example in a shallow clone, it uses the most recently saved snapshot of another commit.
+`rafn bench` compares with the snapshot of the nearest earlier commit on the current commit's first-parent history, so switching branches or benchmarking commits out of order does not change the baseline. It looks back up to 1,000 commits. When git cannot walk the history, or a shallow clone's history reaches no saved commit, it uses the most recently saved snapshot of another commit.
 
 ## Uncommitted changes
 
-When tracked files have uncommitted changes, `rafn bench` compares the results with the current commit's snapshot and does not save them: they are not the commit's results, and saving them would make them the baseline for the next commit. Untracked files and changes to `rafn.toml` and `.gitignore` do not count.
+When tracked files have uncommitted changes, `rafn bench` compares the results with the current commit's snapshot and does not save them: they are not the commit's results, and saving them would make them the baseline for the next commit. Untracked files, and changes to `rafn.toml` and the `.gitignore` beside it, do not count.
 
 - To keep the results anyway, pass `--commit`.
 - In CI (the `CI` variable is set), results are always saved, since a build may touch a tracked file such as a lockfile.

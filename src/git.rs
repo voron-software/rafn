@@ -136,22 +136,34 @@ fn detect_commit_sha() -> Option<CommitSha> {
 
 /// Whether the working tree has uncommitted changes to tracked files that
 /// can affect benchmark results. Untracked files are ignored, since build
-/// output is routinely left untracked, and so are the root `rafn.toml` and
-/// `.gitignore`, which `rafn init` writes. `None` outside a git repository.
-pub fn has_uncommitted_changes() -> Option<bool> {
+/// output is routinely left untracked, and so are `rafn.toml` and
+/// `.gitignore` in `project_root`, which `rafn init` writes. `None` outside a
+/// git repository.
+pub fn has_uncommitted_changes(project_root: &std::path::Path) -> Option<bool> {
     let output = Command::new("git")
+        .arg("-C")
+        .arg(project_root)
         .args([
             "status",
             "--porcelain",
             "--untracked-files=no",
             "--",
             ":/",
-            ":(top,exclude)rafn.toml",
-            ":(top,exclude).gitignore",
+            ":(exclude)rafn.toml",
+            ":(exclude).gitignore",
         ])
         .output()
         .ok()?;
     output.status.success().then_some(!output.stdout.is_empty())
+}
+
+/// Whether the repository in the cwd is a shallow clone, whose history stops
+/// short of the real one.
+pub fn is_shallow() -> bool {
+    Command::new("git")
+        .args(["rev-parse", "--is-shallow-repository"])
+        .output()
+        .is_ok_and(|output| output.status.success() && output.stdout.starts_with(b"true"))
 }
 
 /// How far back `rafn bench` looks for an earlier commit's snapshot.

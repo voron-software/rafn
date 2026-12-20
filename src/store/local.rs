@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use prost::Message;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -173,11 +174,22 @@ impl Backend for LocalBackend {
             }
         }
 
-        // Oldest first, keeping the newest `limit` points.
+        // Oldest first, keeping each benchmark's newest `limit` points, as the
+        // cloud's trend query does.
         data_points.sort_by_key(|point| point.timestamp);
-        let excess = data_points.len().saturating_sub(query.limit as usize);
-        data_points.drain(..excess);
-        Ok(data_points)
+        let mut kept_per_benchmark: HashMap<String, u32> = HashMap::new();
+        let mut kept = Vec::with_capacity(data_points.len());
+        for point in data_points.into_iter().rev() {
+            let count = kept_per_benchmark
+                .entry(point.benchmark_name.clone())
+                .or_default();
+            if *count < query.limit {
+                *count += 1;
+                kept.push(point);
+            }
+        }
+        kept.reverse();
+        Ok(kept)
     }
 
     async fn compare_commits(
@@ -349,13 +361,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_trend_keeps_the_newest_points_up_to_the_limit() -> Result<()> {
+    async fn test_trend_keeps_each_benchmarks_newest_points_up_to_the_limit() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = LocalBackend::with_root(dir.path());
 
-        store.save("older", &[make_set("a", 1.0)])?;
+        store.save("older", &[make_set("a", 1.0), make_set("b", 1.0)])?;
         std::thread::sleep(std::time::Duration::from_millis(10));
-        store.save("newer", &[make_set("a", 2.0)])?;
+        store.save("newer", &[make_set("a", 2.0), make_set("b", 2.0)])?;
 
         let points = store
             .trend(TrendQuery {
@@ -364,8 +376,12 @@ mod tests {
             })
             .await?;
 
-        assert_eq!(points.len(), 1);
-        assert_eq!(points[0].commit_sha, "newer");
+        let mut kept: Vec<(&str, &str)> = points
+            .iter()
+            .map(|p| (p.benchmark_name.as_str(), p.commit_sha.as_str()))
+            .collect();
+        kept.sort();
+        assert_eq!(kept, [("a", "newer"), ("b", "newer")]);
         Ok(())
     }
 

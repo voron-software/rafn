@@ -84,13 +84,18 @@ impl Project {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
-    /// Run rafn with no credential and outside CI.
+    /// Run rafn in the project root with no credential and outside CI.
     fn rafn(&self, args: &[&str]) -> Result<Output> {
+        self.rafn_in(self.path(), args)
+    }
+
+    /// Run rafn in `dir` with no credential and outside CI.
+    fn rafn_in(&self, dir: &Path, args: &[&str]) -> Result<Output> {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![self.stub_bin.path().to_path_buf()];
         paths.extend(std::env::split_paths(&path));
         isolated(Command::new(env!("CARGO_BIN_EXE_rafn")).args(args))
-            .current_dir(self.path())
+            .current_dir(dir)
             .env("PATH", std::env::join_paths(paths)?)
             .env("HOME", self.path())
             .env("XDG_CONFIG_HOME", self.path().join(".config"))
@@ -225,6 +230,73 @@ fn rafn_init_does_not_count_as_an_uncommitted_change() -> Result<()> {
     let output = project.rafn(&["bench"])?;
     ensure!(output.status.success(), "{}", describe(&output));
     ensure!(project.snapshot(&head).exists(), "{}", describe(&output));
+    Ok(())
+}
+
+#[test]
+fn rafn_init_in_a_subdirectory_does_not_count_as_an_uncommitted_change() -> Result<()> {
+    let project = Project::new(100)?;
+    let sub = project.path().join("suite");
+    std::fs::create_dir_all(&sub)?;
+    std::fs::write(sub.join(".gitignore"), "*.tmp\n")?;
+    let head = project.commit(100)?;
+
+    // Edits the tracked suite/.gitignore and writes suite/rafn.toml.
+    let output = project.rafn_in(&sub, &["init"])?;
+    ensure!(output.status.success(), "{}", describe(&output));
+
+    let output = project.rafn_in(&sub, &["bench"])?;
+    ensure!(output.status.success(), "{}", describe(&output));
+    ensure!(
+        sub.join(format!(".rafn/snapshots/{head}.pb")).exists(),
+        "{}",
+        describe(&output)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_shallow_clone_compares_with_a_snapshot_its_history_does_not_reach() -> Result<()> {
+    let project = Project::new(100)?;
+    let output = project.rafn(&["bench"])?;
+    ensure!(output.status.success(), "{}", describe(&output));
+    project.commit(500)?;
+
+    // A depth-1 clone holds only the slower commit, with the snapshots of
+    // earlier runs restored, as a CI cache would.
+    let clone = TempDir::new()?;
+    let url = format!("file://{}", project.path().display());
+    let target = clone.path().join("repo");
+    project.git(&[
+        "clone",
+        "--quiet",
+        "--depth",
+        "1",
+        &url,
+        &target.to_string_lossy(),
+    ])?;
+    copy_dir(&project.path().join(".rafn"), &target.join(".rafn"))?;
+
+    let output = project.rafn_in(&target, &["bench"])?;
+    ensure!(
+        output.status.code() == Some(1),
+        "compared with the restored snapshot: {}",
+        describe(&output)
+    );
+    Ok(())
+}
+
+fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
     Ok(())
 }
 
