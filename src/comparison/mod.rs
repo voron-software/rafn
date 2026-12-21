@@ -1023,6 +1023,71 @@ mod tests {
     }
 
     #[test]
+    fn print_report_prints_every_outcome_without_panicking() {
+        let report = compare(
+            &[
+                mean("slower", "nanoseconds", 100.0),
+                mean("bigger", "bytes", 100.0),
+                mean("from_zero", "nanoseconds", 0.0),
+                mean("gone", "nanoseconds", 1.0),
+                mean("units", "bytes", 1.0),
+                mean("nan", "nanoseconds", f64::NAN),
+            ],
+            &[
+                mean("slower", "nanoseconds", 200.0),
+                mean("bigger", "bytes", 50.0),
+                mean("from_zero", "nanoseconds", 5.0),
+                mean("new", "nanoseconds", 1.0),
+                mean("units", "ratio", 1.0),
+                mean("nan", "nanoseconds", 1.0),
+            ],
+            5.0,
+        );
+        print_report(&report);
+        assert_eq!(report.comparisons.len(), 7);
+    }
+
+    #[test]
+    fn non_duration_values_keep_their_unit() {
+        assert_eq!(format_value(1.5, "bytes"), "1.500 bytes");
+    }
+
+    #[test]
+    fn flatten_series_renders_every_parameter_type_as_json() {
+        use crate::proto::pb::{ParameterValue, parameter_value::Value};
+        let mut benchmark = benchmark_record(
+            "sort".to_string(),
+            metric_statistics(1.0, 0.0, 0.0, 0.0, 0.0, None),
+        );
+        for (name, value) in [
+            ("i", Some(Value::IntValue(3))),
+            ("d", Some(Value::DoubleValue(0.5))),
+            ("b", Some(Value::BoolValue(true))),
+            ("s", Some(Value::StringValue("x".to_string()))),
+            ("n", None),
+        ] {
+            benchmark
+                .parameters
+                .insert(name.to_string(), ParameterValue { value });
+        }
+        let set = benchmark_set(
+            &test_repository(),
+            "abc",
+            None,
+            "run".to_string(),
+            prost_types::Timestamp::default(),
+            "rust",
+            "criterion",
+            vec![benchmark],
+        );
+        let series = flatten_series(&[set]);
+        assert_eq!(
+            series[0].key.parameters_json,
+            r#"{"b":true,"d":0.5,"i":3,"n":null,"s":"x"}"#
+        );
+    }
+
+    #[test]
     fn render_markdown_covers_every_verdict_and_outcome() {
         let report = compare(
             &[
