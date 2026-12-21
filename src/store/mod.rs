@@ -140,11 +140,11 @@ pub async fn remote_backend_for_push(repo_config: RepoConfig) -> Result<RemoteBa
 }
 
 pub fn format_duration_trend(ns: &f64) -> String {
-    crate::comparison::format_duration(ns)
+    crate::comparison::report::format_duration(ns)
 }
 
 pub fn format_commit(sha: &str) -> String {
-    crate::git::short_sha(sha).to_string()
+    crate::env::git::short_sha(sha).to_string()
 }
 
 pub fn format_timestamp(ts: &i64) -> String {

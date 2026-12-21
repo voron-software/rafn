@@ -288,7 +288,7 @@ fn verdict_from_proto(verdict: i32) -> comparison::Verdict {
 fn outcome_from_proto(outcome: benchmark_comparison::Outcome) -> comparison::Outcome {
     match outcome {
         benchmark_comparison::Outcome::Compared(delta) => comparison::Outcome::Compared {
-            unit: comparison::unit_name(delta.unit),
+            unit: comparison::series::unit_name(delta.unit),
             base_mean: delta.base_mean,
             head_mean: delta.head_mean,
             diff: delta.diff,
@@ -296,17 +296,17 @@ fn outcome_from_proto(outcome: benchmark_comparison::Outcome) -> comparison::Out
             verdict: verdict_from_proto(delta.verdict),
         },
         benchmark_comparison::Outcome::Added(point) => comparison::Outcome::Added {
-            unit: comparison::unit_name(point.unit),
+            unit: comparison::series::unit_name(point.unit),
             head_mean: point.mean,
         },
         benchmark_comparison::Outcome::Removed(point) => comparison::Outcome::Removed {
-            unit: comparison::unit_name(point.unit),
+            unit: comparison::series::unit_name(point.unit),
             base_mean: point.mean,
         },
         benchmark_comparison::Outcome::Incomparable(mismatch) => {
             comparison::Outcome::Incomparable {
-                base_unit: comparison::unit_name(mismatch.base_unit),
-                head_unit: comparison::unit_name(mismatch.head_unit),
+                base_unit: comparison::series::unit_name(mismatch.base_unit),
+                head_unit: comparison::series::unit_name(mismatch.head_unit),
             }
         }
         benchmark_comparison::Outcome::Invalid(invalid) => comparison::Outcome::Invalid {

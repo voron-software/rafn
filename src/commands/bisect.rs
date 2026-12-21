@@ -28,9 +28,11 @@ use uuid::Uuid;
 
 use crate::comparison::{self, Outcome, Report, SeriesMean, Verdict};
 use crate::config::{Config, EffectiveConfig, RepoConfig, RepositoryRef};
-use crate::framework::{self, ResultsStrategy};
+use crate::env::git;
+use crate::ingest::discovery;
 use crate::proto::benchmark::timestamp_now;
-use crate::{discovery, git, ingest, runner};
+use crate::runner::framework::{self, ResultsStrategy};
+use crate::{ingest, runner};
 
 /// Resolved with `git rev-parse --git-path`, i.e. inside `.git/`.
 const STATE_DIR: &str = "rafn/bisect";
@@ -330,7 +332,7 @@ fn run_session(inputs: SessionInputs<'_>) -> Result<BisectExit> {
     repo.restore(&session.original_head)?;
 
     let report = comparison::compare(&good_series, &bad_series, threshold_pct);
-    comparison::print_report(&report);
+    comparison::report::print_report(&report);
     let baseline = regressed_baseline(&good_series, &report);
     if baseline.is_empty() {
         info!(
@@ -531,13 +533,13 @@ fn log_step(verdict: StepVerdict, rows: &[StepRow]) {
     for row in rows {
         let measured = row.measured.map_or_else(
             || "missing".to_string(),
-            |m| comparison::format_value(m, &row.unit),
+            |m| comparison::report::format_value(m, &row.unit),
         );
         info!(
             "  {}: {measured} (good {}, bad {})",
-            comparison::display_name(&row.key),
-            comparison::format_value(row.good, &row.unit),
-            comparison::format_value(row.bad, &row.unit),
+            comparison::report::display_name(&row.key),
+            comparison::report::format_value(row.good, &row.unit),
+            comparison::report::format_value(row.bad, &row.unit),
         );
     }
 }
@@ -602,7 +604,7 @@ fn measure(
             timestamp_now(),
         )?;
         let series = filter_series(
-            comparison::flatten_series(&sets),
+            comparison::series::flatten_series(&sets),
             spec.benchmark_filter.as_deref(),
         );
         ensure!(!series.is_empty(), "no matching benchmark results");
@@ -745,13 +747,13 @@ fn print_culprit(commit: &CommitInfo, rows: &[StepRow]) {
     let table: Vec<CulpritRow> = rows
         .iter()
         .map(|row| CulpritRow {
-            benchmark: comparison::display_name(&row.key),
-            good: comparison::format_value(row.good, &row.unit),
+            benchmark: comparison::report::display_name(&row.key),
+            good: comparison::report::format_value(row.good, &row.unit),
             first_bad: row.measured.map_or_else(
                 || "-".to_string(),
-                |m| comparison::format_value(m, &row.unit),
+                |m| comparison::report::format_value(m, &row.unit),
             ),
-            bad: comparison::format_value(row.bad, &row.unit),
+            bad: comparison::report::format_value(row.bad, &row.unit),
             change_pct: row.measured.filter(|_| row.good != 0.0).map_or_else(
                 || "-".to_string(),
                 |m| format!("{:+.1}%", (m - row.good) / row.good.abs() * 100.0),
