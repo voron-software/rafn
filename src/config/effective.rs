@@ -3,7 +3,7 @@
 //! auto-detection for the repository identity.
 
 use super::{BackendType, Config, CredentialSource, RepoConfig, RepositoryRef};
-use crate::git;
+use crate::env::git;
 
 /// Where snapshots are read from, with `[backend] type = "auto"` decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

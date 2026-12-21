@@ -11,7 +11,7 @@ use clap::Args;
 use tracing::{error, info, warn};
 
 use crate::config::{BackendType, Config, EffectiveConfig, RepoConfig, RepositoryRef};
-use crate::git;
+use crate::env::git;
 use crate::proto::pb::BenchmarkSet;
 use crate::store;
 

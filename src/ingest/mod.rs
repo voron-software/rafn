@@ -1,4 +1,5 @@
 pub mod auto_detect;
+pub mod discovery;
 pub mod error;
 pub mod parser;
 pub mod parsers;
@@ -8,12 +9,12 @@ pub use self::auto_detect::detect_format;
 pub use self::error::{Error, Result};
 pub use self::parser::BenchmarkParser;
 
+use self::discovery::BenchmarkResult;
 use self::parsers::benchmarkdotnet::BenchmarkDotNetParser;
 use self::parsers::criterion::CriterionParser;
 use self::parsers::google_benchmark::GoogleBenchmarkParser;
 use self::parsers::jmh::JmhParser;
 use crate::config::RepositoryRef;
-use crate::discovery::BenchmarkResult;
 use crate::proto::pb::BenchmarkSet;
 
 pub fn get_parser(

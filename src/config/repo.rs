@@ -99,7 +99,7 @@ impl RepoConfig {
         config.project_root = found
             .as_ref()
             .and_then(|path| path.parent().map(Path::to_path_buf))
-            .or_else(crate::git::detect_git_root)
+            .or_else(crate::env::git::detect_git_root)
             .or(Some(cwd));
 
         Ok(config)

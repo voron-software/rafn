@@ -1,11 +1,14 @@
-//! Subprocess execution for benchmarks.
+//! Running benchmarks: which framework a project uses and the commands
+//! that run it ([`framework`]), and running those commands.
+
+pub mod framework;
 
 use anyhow::{Context, Result};
 use std::io::{BufRead, BufReader};
 use std::process::{Command, ExitStatus, Stdio};
 use tracing::{Level, enabled, error};
 
-use crate::framework::ProcessCommand;
+use framework::ProcessCommand;
 
 /// Result of running a benchmark command.
 #[allow(dead_code)]

@@ -208,8 +208,8 @@ impl Backend for LocalBackend {
             .context("Cannot read the head commit")?;
 
         Ok(comparison::compare(
-            &comparison::flatten_series(&base_sets),
-            &comparison::flatten_series(&head_sets),
+            &comparison::series::flatten_series(&base_sets),
+            &comparison::series::flatten_series(&head_sets),
             threshold_pct,
         ))
     }
