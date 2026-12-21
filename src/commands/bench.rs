@@ -11,9 +11,12 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::config::{Config, EffectiveConfig, RepoConfig, RepositoryRef};
+use crate::env::{ci, git};
+use crate::ingest::discovery;
 use crate::proto::benchmark::timestamp_now;
 use crate::proto::pb::BenchmarkSet;
-use crate::{ci, comparison, discovery, framework, git, ingest, runner, store};
+use crate::runner::framework;
+use crate::{comparison, ingest, runner, store};
 
 #[derive(Args, Debug)]
 pub struct BenchCommand {
@@ -156,14 +159,14 @@ impl BenchCommand {
         };
 
         info!("Comparing with {}", git::short_sha(&base_commit));
-        let base_series = comparison::flatten_series(&prev_benches);
-        let head_series = comparison::flatten_series(&benchmark_sets);
+        let base_series = comparison::series::flatten_series(&prev_benches);
+        let head_series = comparison::series::flatten_series(&benchmark_sets);
         let mut regressed = false;
         if base_series.is_empty() && head_series.is_empty() {
             info!("No common benchmarks with previous snapshot.");
         } else {
             let report = comparison::compare(&base_series, &head_series, threshold);
-            comparison::print_report(&report);
+            comparison::report::print_report(&report);
             regressed = report.summary.has_regressions;
             if regressed {
                 error!("✗ Regression detected (threshold: {threshold:.1}%)");

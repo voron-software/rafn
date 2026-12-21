@@ -1,8 +1,10 @@
+//! Finding the result files a benchmark run wrote, per framework.
+
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::path::Path;
 
-use crate::framework::ResultsStrategy;
+use crate::runner::framework::ResultsStrategy;
 
 #[derive(Debug)]
 pub struct BenchmarkResult {

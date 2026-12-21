@@ -15,7 +15,7 @@ use tracing::{error, info};
 
 use crate::comparison::{self, Report};
 use crate::config::{Config, EffectiveConfig, RepoConfig, Storage};
-use crate::git;
+use crate::env::git;
 use crate::store::{self, Backend, MissingSnapshot, RemoteBackend, SelectedBackend};
 
 #[derive(Args, Debug)]
@@ -135,12 +135,12 @@ impl CompareCommand {
 #[allow(clippy::print_stdout)]
 fn output_report(format: OutputFormat, report: &Report) -> Result<()> {
     match format {
-        OutputFormat::Table => comparison::print_report(report),
+        OutputFormat::Table => comparison::report::print_report(report),
         OutputFormat::Json => {
             let json = serde_json::to_string_pretty(report)?;
             println!("{json}");
         }
-        OutputFormat::Markdown => print!("{}", comparison::render_markdown(report)),
+        OutputFormat::Markdown => print!("{}", comparison::report::render_markdown(report)),
     }
 
     Ok(())

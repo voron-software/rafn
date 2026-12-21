@@ -123,7 +123,7 @@ fn resolve_commit_in(rev: &str, dir: Option<&std::path::Path>) -> Result<CommitS
 
 /// The subject line of `commit`'s message, or `None` when git does not have
 /// the commit (a shallow CI checkout, or no repository at all). GitHub's
-/// synthetic pull request merge commits ("Merge <sha> into <sha>") say
+/// synthetic pull request merge commits (`Merge <sha> into <sha>`) say
 /// nothing about the change, so they count as having no subject.
 pub fn commit_subject(commit: &str) -> Option<String> {
     commit_subject_in(commit, None)

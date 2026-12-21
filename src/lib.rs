@@ -1,10 +1,7 @@
-pub mod ci;
 pub mod commands;
 pub mod comparison;
 pub mod config;
-pub mod discovery;
-pub mod framework;
-pub mod git;
+pub mod env;
 pub mod ingest;
 pub mod proto;
 pub mod runner;

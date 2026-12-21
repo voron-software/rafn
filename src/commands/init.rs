@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::config::RepoConfig;
-use crate::framework;
+use crate::runner::framework;
 
 const RAFN_TOML_CONTENTS: &str = r#"# rafn: https://github.com/voron-software/rafn
 #
