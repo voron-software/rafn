@@ -279,6 +279,18 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn strip_ansi_removes_color_codes() {
+        assert_eq!(strip_ansi("\x1b[31m-20.0%\x1b[0m"), "-20.0%");
+    }
+
+    #[test]
+    fn non_duration_diff_keeps_its_unit_and_sign() {
+        assert_eq!(format_value_diff(2.0, "bytes"), "+2.000 bytes");
+        assert_eq!(format_value_diff(-2.0, "bytes"), "-2.000 bytes");
+        assert_eq!(format_change_pct(None, Verdict::Regressed), "unbounded");
+    }
+
     fn strip_ansi(s: &str) -> String {
         let mut out = String::new();
         let mut chars = s.chars().peekable();
