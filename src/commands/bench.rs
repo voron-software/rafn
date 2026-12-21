@@ -11,7 +11,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::config::{Config, EffectiveConfig, RepoConfig, RepositoryRef};
-use crate::env::git;
+use crate::env::{ci, git};
 use crate::ingest::discovery;
 use crate::proto::benchmark::timestamp_now;
 use crate::proto::pb::BenchmarkSet;
@@ -131,6 +131,8 @@ impl BenchCommand {
         {
             source.dirty = dirty;
         }
+
+        ci::annotate(&mut benchmark_sets, git::commit_subject(&commit));
 
         let local_store = store::local_backend(&repo_config);
         let short = git::short_sha(&commit);

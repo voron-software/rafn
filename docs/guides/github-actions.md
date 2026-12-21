@@ -33,6 +33,7 @@ By default (`command: auto`) the action reads the workflow's event:
 - With `pr-comment: true` the action also keeps one comment on the pull request while it regresses (see [Inputs](#inputs)).
 - Otherwise the comparison never fails the step. Its Markdown table goes to the job summary; a regression adds a warning, and a base with no pushed results yet adds a notice ([exit codes](comparing-commits.md#exit-codes)).
 - The branch is taken from the event (`GITHUB_HEAD_REF` or `GITHUB_REF_NAME`), because a pull request's checkout is a detached merge commit. A `RAFN_BRANCH` set by the workflow wins.
+- `rafn bench` records the commit's subject line, the workflow run, and on a pull request its number, title and target branch, so the run can be found by any of them. A pull request's merge commit has no useful subject, so none is recorded for it.
 - Without `id-token: write` or an `api-key`, the action benchmarks and warns instead of pushing.
 
 To run benchmarks only on some pull requests, such as ones with a label, gate the job with `if:`; that keeps the runner from starting at all.
