@@ -1,16 +1,22 @@
 # Bisecting regressions
 
-`rafn bisect` finds the commit that introduced a performance regression. It benchmarks `--good` and `--bad` to confirm a regression exists, then drives `git bisect run`, classifying each candidate commit against the good baseline:
+`rafn bisect` finds the commit that introduced a performance regression. It benchmarks `--good` and `--bad` to confirm a regression exists, then drives `git bisect run`, benchmarking each candidate commit:
 
 ```sh
-rafn bisect --good v1.2.0 --bad main --benchmark parse --runs 3
+rafn bisect --good v1.2.0 --runs 3 -- parse
 ```
 
-- Only benchmarks that regressed between `--good` and `--bad` decide each step.
+- `--bad` defaults to `HEAD`.
+- Only benchmarks that regressed between `--good` and `--bad` (by more than the threshold) decide each step.
+- A commit is bad when any of those benchmarks is closer to its `--bad` mean than to its `--good` mean, so noise smaller than half the regression does not mislead the search.
 - Commits that fail to build or benchmark, or that do not produce every one of those benchmarks, are skipped.
 - `--build-cmd` runs a shell command before benchmarking each commit.
-- Arguments after `--` go to the benchmark framework, as with `rafn bench`.
+- Arguments after `--` go to the benchmark framework, as with `rafn bench`. Passing a benchmark filter there (for Criterion, `-- parse`) skips the benchmarks that don't matter at every step. `--benchmark` only filters results after the run.
+- `--runs` averages several runs per commit, for noisy benchmarks.
 - The working tree must have no uncommitted changes to tracked files.
+- Bisect always measures on this machine. It neither reads nor uploads snapshots, whatever the backend.
+
+stdout holds the good/bad comparison and the first bad commit with its means next to the good and bad ones. Progress, each step's verdict and benchmark output go to stderr.
 
 ## Exit codes
 
