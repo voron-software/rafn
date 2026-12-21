@@ -330,6 +330,25 @@ fn exits_2_on_dirty_tree_without_checking_anything_out() -> Result<()> {
 }
 
 #[test]
+fn exits_2_on_a_staged_change_the_worktree_reverts() -> Result<()> {
+    let fixture = Fixture::new(&[Some(100), Some(200)])?;
+    std::fs::write(fixture.path().join("perf"), "999")?;
+    fixture.git(&["add", "perf"])?;
+    std::fs::write(fixture.path().join("perf"), "200")?;
+
+    let output = fixture.bisect(0, 1)?;
+
+    assert_eq!(output.status.code(), Some(2), "{}", describe(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("  perf"),
+        "{}",
+        describe(&output)
+    );
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"])?, fixture.commits[1]);
+    Ok(())
+}
+
+#[test]
 fn reset_cleans_up_an_interrupted_session() -> Result<()> {
     let fixture = Fixture::new(&[Some(100), Some(100), Some(200), Some(200)])?;
     // State an interrupted `rafn bisect` leaves behind mid-search.

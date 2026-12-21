@@ -846,11 +846,19 @@ impl Repo {
     fn dirty_files(&self) -> Result<Vec<String>> {
         // Untracked files can't be clobbered by checkouts, and build output
         // like `target/` is routinely left untracked.
-        Ok(self
-            .git(&["diff", "HEAD", "--name-only", "--no-renames"])?
+        // Index and worktree are checked separately: a staged change that
+        // the worktree reverts would cancel out in a diff against HEAD, yet
+        // still makes checkouts fail.
+        let unstaged = self.git(&["diff", "--name-only", "--no-renames"])?;
+        let staged = self.git(&["diff", "--cached", "--name-only", "--no-renames"])?;
+        let mut files: Vec<String> = unstaged
             .lines()
+            .chain(staged.lines())
             .map(|line| format!("  {line}"))
-            .collect())
+            .collect();
+        files.sort();
+        files.dedup();
+        Ok(files)
     }
 
     fn bisect_in_progress(&self) -> Result<bool> {
