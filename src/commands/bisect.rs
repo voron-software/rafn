@@ -16,12 +16,13 @@
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use tabled::{Table, Tabled};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -44,8 +45,8 @@ pub struct BisectCommand {
     good: Option<String>,
 
     /// Commit or ref where the regression is present
-    #[arg(long, required_unless_present = "reset", conflicts_with = "reset")]
-    bad: Option<String>,
+    #[arg(long, default_value = "HEAD", conflicts_with = "reset")]
+    bad: String,
 
     /// Only track benchmarks whose name contains this substring
     #[arg(long, conflicts_with = "reset")]
@@ -109,7 +110,7 @@ impl BisectCommand {
     fn into_request(self) -> Result<Request> {
         Ok(Request {
             good: self.good.context("--good is required")?,
-            bad: self.bad.context("--bad is required")?,
+            bad: self.bad,
             threshold: self.threshold,
             spec: MeasureSpec {
                 work_dir: std::env::current_dir()?,
@@ -213,6 +214,7 @@ struct Plan {
     /// step's verdict.
     baseline: Vec<SeriesMean>,
     bad_commit: String,
+    /// The same series as `baseline`, measured at `bad_commit`.
     bad_measurement: Vec<SeriesMean>,
 }
 
@@ -223,8 +225,12 @@ fn run(request: Request) -> Result<BisectExit> {
         "A git bisect is already in progress. Finish it with `git bisect reset`, \
          or run `rafn bisect --reset` if rafn started it."
     );
-    if repo.is_dirty()? {
-        error!("Working tree has uncommitted changes; commit or stash them before bisecting.");
+    let dirty = repo.dirty_files()?;
+    if !dirty.is_empty() {
+        error!(
+            "Working tree has uncommitted changes; commit or stash them before bisecting:\n{}",
+            dirty.join("\n")
+        );
         return Ok(BisectExit::DirtyTree);
     }
 
@@ -330,8 +336,12 @@ fn run_session(inputs: SessionInputs<'_>) -> Result<BisectExit> {
         info!(
             "No regression between {good} and {bad} (threshold: {threshold_pct:.1}%) — nothing to bisect."
         );
+        if report.summary.improved > 0 {
+            info!("--bad is faster than --good; were they swapped?");
+        }
         return Ok(BisectExit::NoRegression);
     }
+    let bad_measurement = same_series(&baseline, &bad_series);
 
     let plan_path = state_dir.join(PLAN_FILE);
     write_json(
@@ -343,7 +353,7 @@ fn run_session(inputs: SessionInputs<'_>) -> Result<BisectExit> {
             repository,
             baseline,
             bad_commit: bad.clone(),
-            bad_measurement: bad_series,
+            bad_measurement,
         },
     )?;
 
@@ -354,6 +364,8 @@ fn run_session(inputs: SessionInputs<'_>) -> Result<BisectExit> {
     write_json(&state_dir.join(SESSION_FILE), &session)?;
     repo.git(&["bisect", "start", &bad, &good])?;
     let exe = std::env::current_exe().context("Failed to locate the rafn executable")?;
+    // stdout carries only rafn's own results; git's progress and each step's
+    // output are logging, like everything else on stderr.
     let status = repo
         .command()
         .args(["bisect", "run"])
@@ -361,6 +373,7 @@ fn run_session(inputs: SessionInputs<'_>) -> Result<BisectExit> {
         .arg("bisect-step")
         .arg("--plan")
         .arg(&plan_path)
+        .stdout(Stdio::from(std::io::stderr()))
         .status()
         .context("Failed to run `git bisect run`")?;
     ensure!(
@@ -372,12 +385,14 @@ fn run_session(inputs: SessionInputs<'_>) -> Result<BisectExit> {
     let first_bad = repo.git(&["rev-parse", "--verify", "refs/bisect/bad"])?;
     let plan: Plan = read_json(&plan_path)?;
     let culprit_series = if first_bad == plan.bad_commit {
-        plan.bad_measurement
+        plan.bad_measurement.clone()
     } else {
         read_json(&step_path(state_dir, &first_bad))?
     };
-    let culprit_report = comparison::compare(&plan.baseline, &culprit_series, threshold_pct);
-    print_culprit(&repo.describe(&first_bad)?, &culprit_report);
+    print_culprit(
+        &repo.describe(&first_bad)?,
+        &step_rows(&plan.baseline, &plan.bad_measurement, &culprit_series),
+    );
 
     Ok(BisectExit::Found)
 }
@@ -401,6 +416,11 @@ fn step(plan_path: &Path) -> StepVerdict {
         }
     };
 
+    let subject = repo
+        .describe(&commit)
+        .map(|info| info.subject)
+        .unwrap_or_default();
+    info!("Testing {} {subject}", short_sha(&commit));
     let series = match measure(&plan.spec, &commit, &plan.repository) {
         Ok(series) => series,
         Err(err) => {
@@ -409,12 +429,12 @@ fn step(plan_path: &Path) -> StepVerdict {
         }
     };
 
-    let report = comparison::compare(&plan.baseline, &series, plan.threshold_pct);
-    let Some(verdict) = step_verdict(&report) else {
+    let rows = step_rows(&plan.baseline, &plan.bad_measurement, &series);
+    let Some(verdict) = step_verdict(&rows) else {
         warn!("Skipping {commit}: not every regressed benchmark could be measured");
         return StepVerdict::Skip;
     };
-    comparison::print_report(&report);
+    log_step(verdict, &rows);
 
     let state_dir = plan_path.parent().unwrap_or_else(|| Path::new("."));
     if let Err(err) = write_json(&step_path(state_dir, &commit), &series) {
@@ -424,23 +444,102 @@ fn step(plan_path: &Path) -> StepVerdict {
     verdict
 }
 
-/// Any regressed series proves the commit bad, but calling it good needs
-/// every baseline series measured: a series missing here may be the one that
-/// already regressed, and a wrong "good" discards the half of history that
-/// holds the culprit. `None` means no conclusive evidence either way.
-fn step_verdict(report: &Report) -> Option<StepVerdict> {
-    if report.summary.has_regressions {
-        return Some(StepVerdict::Bad);
+/// One tracked series at the commit under test, between its good and bad
+/// endpoint means.
+#[derive(Debug, Clone)]
+struct StepRow {
+    key: comparison::SeriesKey,
+    unit: String,
+    good: f64,
+    bad: f64,
+    measured: Option<f64>,
+}
+
+impl StepRow {
+    /// Where the measurement lies on the way from good (0.0) to bad (1.0).
+    /// Direction-agnostic: the endpoints already say which way is worse.
+    fn position(&self) -> Option<f64> {
+        let measured = self.measured.filter(|m| m.is_finite())?;
+        let span = self.bad - self.good;
+        (span != 0.0 && span.is_finite()).then(|| (measured - self.good) / span)
     }
-    let all_measured = report
-        .comparisons
+
+    fn is_bad(&self) -> Option<bool> {
+        self.position().map(|position| position >= 0.5)
+    }
+}
+
+fn step_rows(good: &[SeriesMean], bad: &[SeriesMean], measured: &[SeriesMean]) -> Vec<StepRow> {
+    let find = |series: &[SeriesMean], like: &SeriesMean| {
+        series
+            .iter()
+            .find(|s| s.key == like.key && s.unit == like.unit)
+            .map(|s| s.mean)
+    };
+    good.iter()
+        .filter_map(|g| {
+            Some(StepRow {
+                key: g.key.clone(),
+                unit: g.unit.clone(),
+                good: g.mean,
+                bad: find(bad, g)?,
+                measured: find(measured, g),
+            })
+        })
+        .collect()
+}
+
+/// A commit is bad when any tracked series is closer to its bad mean than to
+/// its good one. The threshold only decides whether there is a regression
+/// to hunt: judging steps by it too would call ordinary noise above the
+/// threshold "bad" and send the search to the wrong half of history.
+///
+/// Calling a commit good needs every tracked series measured: a missing
+/// series may be the one that already regressed, and a wrong "good" discards
+/// the half of history that holds the culprit. `None` means no conclusive
+/// evidence either way.
+fn step_verdict(rows: &[StepRow]) -> Option<StepVerdict> {
+    if rows.is_empty() {
+        return None;
+    }
+    let verdicts: Vec<Option<bool>> = rows.iter().map(StepRow::is_bad).collect();
+    if verdicts.contains(&Some(true)) {
+        Some(StepVerdict::Bad)
+    } else if verdicts.iter().all(|v| *v == Some(false)) {
+        Some(StepVerdict::Good)
+    } else {
+        None
+    }
+}
+
+/// `like`'s series, as found in `series`.
+fn same_series(like: &[SeriesMean], series: &[SeriesMean]) -> Vec<SeriesMean> {
+    series
         .iter()
-        .all(|c| matches!(c.outcome, Outcome::Compared { .. } | Outcome::Added { .. }));
-    let any_measured = report
-        .comparisons
-        .iter()
-        .any(|c| matches!(c.outcome, Outcome::Compared { .. }));
-    (all_measured && any_measured).then_some(StepVerdict::Good)
+        .filter(|s| like.iter().any(|l| l.key == s.key && l.unit == s.unit))
+        .cloned()
+        .collect()
+}
+
+fn log_step(verdict: StepVerdict, rows: &[StepRow]) {
+    let label = match verdict {
+        StepVerdict::Good => "good",
+        StepVerdict::Bad => "bad",
+        StepVerdict::Skip | StepVerdict::Abort => "skipped",
+    };
+    info!("Verdict: {label}");
+    for row in rows {
+        let measured = row.measured.map_or_else(
+            || "missing".to_string(),
+            |m| comparison::format_value(m, &row.unit),
+        );
+        info!(
+            "  {}: {measured} (good {}, bad {})",
+            comparison::display_name(&row.key),
+            comparison::format_value(row.good, &row.unit),
+            comparison::format_value(row.bad, &row.unit),
+        );
+    }
 }
 
 fn regressed_baseline(good: &[SeriesMean], report: &Report) -> Vec<SeriesMean> {
@@ -621,15 +720,49 @@ struct CommitInfo {
     subject: String,
 }
 
+#[derive(Tabled)]
+struct CulpritRow {
+    #[tabled(rename = "Benchmark")]
+    benchmark: String,
+    #[tabled(rename = "Good")]
+    good: String,
+    #[tabled(rename = "First bad")]
+    first_bad: String,
+    #[tabled(rename = "Bad")]
+    bad: String,
+    #[tabled(rename = "Change %")]
+    change_pct: String,
+}
+
 // stdout is this CLI's output contract, not debug noise.
 #[allow(clippy::print_stdout)]
-fn print_culprit(commit: &CommitInfo, report: &Report) {
+fn print_culprit(commit: &CommitInfo, rows: &[StepRow]) {
     println!();
     println!("First bad commit: {}", commit.sha);
     println!("Author: {}", commit.author);
     println!("    {}", commit.subject);
     println!();
-    comparison::print_report(report);
+    let table: Vec<CulpritRow> = rows
+        .iter()
+        .map(|row| CulpritRow {
+            benchmark: comparison::display_name(&row.key),
+            good: comparison::format_value(row.good, &row.unit),
+            first_bad: row.measured.map_or_else(
+                || "-".to_string(),
+                |m| comparison::format_value(m, &row.unit),
+            ),
+            bad: comparison::format_value(row.bad, &row.unit),
+            change_pct: row.measured.filter(|_| row.good != 0.0).map_or_else(
+                || "-".to_string(),
+                |m| format!("{:+.1}%", (m - row.good) / row.good.abs() * 100.0),
+            ),
+        })
+        .collect();
+    println!("{}", Table::new(&table));
+}
+
+fn short_sha(commit: &str) -> &str {
+    commit.get(..12).unwrap_or(commit)
 }
 
 fn step_path(state_dir: &Path, commit: &str) -> PathBuf {
@@ -709,12 +842,15 @@ impl Repo {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
-    fn is_dirty(&self) -> Result<bool> {
+    /// Tracked files with staged or unstaged changes.
+    fn dirty_files(&self) -> Result<Vec<String>> {
         // Untracked files can't be clobbered by checkouts, and build output
         // like `target/` is routinely left untracked.
-        Ok(!self
-            .git(&["status", "--porcelain", "--untracked-files=no"])?
-            .is_empty())
+        Ok(self
+            .git(&["diff", "HEAD", "--name-only", "--no-renames"])?
+            .lines()
+            .map(|line| format!("  {line}"))
+            .collect())
     }
 
     fn bisect_in_progress(&self) -> Result<bool> {
@@ -864,51 +1000,104 @@ mod tests {
         assert!(regressed_baseline(&good, &report).is_empty());
     }
 
+    fn verdict(
+        good: &[SeriesMean],
+        bad: &[SeriesMean],
+        measured: &[SeriesMean],
+    ) -> Option<StepVerdict> {
+        step_verdict(&step_rows(good, bad, measured))
+    }
+
     #[test]
-    fn step_verdict_classifies_against_baseline() {
-        let baseline = vec![series("a", "ns", 100.0)];
+    fn step_verdict_picks_the_nearer_endpoint() {
+        let good = [series("a", "ns", 100.0)];
+        let bad = [series("a", "ns", 200.0)];
 
-        let within = comparison::compare(&baseline, &[series("a", "ns", 102.0)], 5.0);
-        let regressed = comparison::compare(&baseline, &[series("a", "ns", 150.0)], 5.0);
+        assert_eq!(
+            verdict(&good, &bad, &[series("a", "ns", 102.0)]),
+            Some(StepVerdict::Good)
+        );
+        assert_eq!(
+            verdict(&good, &bad, &[series("a", "ns", 180.0)]),
+            Some(StepVerdict::Bad)
+        );
+        assert_eq!(
+            verdict(&good, &bad, &[series("a", "ns", 150.0)]),
+            Some(StepVerdict::Bad)
+        );
+    }
 
-        assert_eq!(step_verdict(&within), Some(StepVerdict::Good));
-        assert_eq!(step_verdict(&regressed), Some(StepVerdict::Bad));
+    #[test]
+    fn step_verdict_calls_noise_above_the_threshold_good() {
+        // +15% is a regression for a 5% threshold, but far nearer good than
+        // the +100% bad commit.
+        let good = [series("a", "ns", 100.0)];
+        let bad = [series("a", "ns", 200.0)];
+
+        assert_eq!(
+            verdict(&good, &bad, &[series("a", "ns", 115.0)]),
+            Some(StepVerdict::Good)
+        );
+    }
+
+    #[test]
+    fn step_verdict_follows_the_endpoints_for_higher_is_better_units() {
+        let good = [series("a", "ops/s", 1000.0)];
+        let bad = [series("a", "ops/s", 500.0)];
+
+        assert_eq!(
+            verdict(&good, &bad, &[series("a", "ops/s", 950.0)]),
+            Some(StepVerdict::Good)
+        );
+        assert_eq!(
+            verdict(&good, &bad, &[series("a", "ops/s", 520.0)]),
+            Some(StepVerdict::Bad)
+        );
     }
 
     #[test]
     fn step_verdict_is_none_when_no_baseline_series_was_measured() {
-        let baseline = vec![series("a", "ns", 100.0)];
-        let report = comparison::compare(&baseline, &[series("other", "ns", 1.0)], 5.0);
+        let good = [series("a", "ns", 100.0)];
+        let bad = [series("a", "ns", 200.0)];
 
-        assert_eq!(step_verdict(&report), None);
+        assert_eq!(verdict(&good, &bad, &[series("other", "ns", 1.0)]), None);
     }
 
     #[test]
-    fn step_verdict_is_none_when_a_baseline_series_is_missing_and_rest_unchanged() {
-        let baseline = vec![series("a", "ns", 100.0), series("b", "ns", 100.0)];
-        let report = comparison::compare(&baseline, &[series("a", "ns", 100.0)], 5.0);
+    fn step_verdict_is_none_when_a_baseline_series_is_missing_and_rest_good() {
+        let good = [series("a", "ns", 100.0), series("b", "ns", 100.0)];
+        let bad = [series("a", "ns", 200.0), series("b", "ns", 200.0)];
 
-        assert_eq!(step_verdict(&report), None);
+        assert_eq!(verdict(&good, &bad, &[series("a", "ns", 100.0)]), None);
     }
 
     #[test]
-    fn step_verdict_is_bad_when_any_measured_series_regressed() {
-        let baseline = vec![series("a", "ns", 100.0), series("b", "ns", 100.0)];
-        let report = comparison::compare(&baseline, &[series("a", "ns", 200.0)], 5.0);
+    fn step_verdict_is_bad_when_any_measured_series_is_nearer_bad() {
+        let good = [series("a", "ns", 100.0), series("b", "ns", 100.0)];
+        let bad = [series("a", "ns", 200.0), series("b", "ns", 200.0)];
 
-        assert_eq!(step_verdict(&report), Some(StepVerdict::Bad));
-    }
-
-    #[test]
-    fn step_verdict_ignores_series_absent_from_baseline() {
-        let baseline = vec![series("a", "ns", 100.0)];
-        let report = comparison::compare(
-            &baseline,
-            &[series("a", "ns", 100.0), series("new", "ns", 1.0)],
-            5.0,
+        assert_eq!(
+            verdict(&good, &bad, &[series("a", "ns", 200.0)]),
+            Some(StepVerdict::Bad)
         );
+    }
 
-        assert_eq!(step_verdict(&report), Some(StepVerdict::Good));
+    #[test]
+    fn step_verdict_ignores_untracked_series() {
+        let good = [series("a", "ns", 100.0)];
+        let bad = [series("a", "ns", 200.0)];
+        let measured = [series("a", "ns", 100.0), series("new", "ns", 1.0)];
+
+        assert_eq!(verdict(&good, &bad, &measured), Some(StepVerdict::Good));
+    }
+
+    #[test]
+    fn same_series_keeps_only_tracked_series() {
+        let tracked = [series("a", "ns", 100.0)];
+        let found = same_series(&tracked, &[series("a", "ns", 7.0), series("b", "ns", 1.0)]);
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].mean, 7.0);
     }
 
     #[test]

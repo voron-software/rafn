@@ -236,6 +236,56 @@ fn finds_first_bad_commit_and_skips_broken_builds() -> Result<()> {
 }
 
 #[test]
+fn noise_above_the_threshold_does_not_mislead_the_search() -> Result<()> {
+    // Commits 1-3 sit 15% above good: over the 10% threshold, yet far nearer
+    // good than the 100% regression that commit 4 introduces.
+    let fixture = Fixture::new(&[
+        Some(100),
+        Some(115),
+        Some(115),
+        Some(115),
+        Some(200),
+        Some(200),
+        Some(200),
+        Some(200),
+    ])?;
+
+    let output = fixture.bisect(0, 7)?;
+
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!("First bad commit: {}", fixture.commits[4])),
+        "{}",
+        describe(&output)
+    );
+    fixture.assert_restored()
+}
+
+#[test]
+fn bad_defaults_to_head_and_stdout_holds_only_results() -> Result<()> {
+    let fixture = Fixture::new(&[Some(100), Some(100), Some(200), Some(200)])?;
+
+    let output = fixture.rafn(&["bisect", "--good", &fixture.commits[0], "--threshold", "10"])?;
+
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!("First bad commit: {}", fixture.commits[2])),
+        "{}",
+        describe(&output)
+    );
+    // git's own progress and verdict go to stderr with the step logs.
+    assert!(
+        !stdout.contains("is the first bad commit"),
+        "{}",
+        describe(&output)
+    );
+    assert!(!stdout.contains("Bisecting:"), "{}", describe(&output));
+    fixture.assert_restored()
+}
+
+#[test]
 fn exits_1_when_there_is_no_regression() -> Result<()> {
     let fixture = Fixture::new(&[Some(100), Some(102), Some(101)])?;
 
@@ -247,6 +297,21 @@ fn exits_1_when_there_is_no_regression() -> Result<()> {
 }
 
 #[test]
+fn hints_at_swapped_endpoints() -> Result<()> {
+    let fixture = Fixture::new(&[Some(200), Some(100)])?;
+
+    let output = fixture.bisect(0, 1)?;
+
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("swapped"),
+        "{}",
+        describe(&output)
+    );
+    fixture.assert_restored()
+}
+
+#[test]
 fn exits_2_on_dirty_tree_without_checking_anything_out() -> Result<()> {
     let fixture = Fixture::new(&[Some(100), Some(200)])?;
     std::fs::write(fixture.path().join("perf"), "999")?;
@@ -254,6 +319,11 @@ fn exits_2_on_dirty_tree_without_checking_anything_out() -> Result<()> {
     let output = fixture.bisect(0, 1)?;
 
     assert_eq!(output.status.code(), Some(2), "{}", describe(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("  perf"),
+        "{}",
+        describe(&output)
+    );
     assert_eq!(fixture.git(&["rev-parse", "HEAD"])?, fixture.commits[1]);
     assert_eq!(std::fs::read_to_string(fixture.path().join("perf"))?, "999");
     Ok(())

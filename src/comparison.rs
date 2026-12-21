@@ -541,7 +541,7 @@ pub fn format_percent(pct: &f64, verdict: Verdict) -> String {
     }
 }
 
-fn format_value(value: f64, unit: &str) -> String {
+pub(crate) fn format_value(value: f64, unit: &str) -> String {
     if is_duration_unit(unit) {
         // `Added`/`Removed` pass the series' own stored unit (e.g. "seconds"),
         // not the "nanoseconds" `compare_pair` normalizes `Compared` rows to
@@ -582,7 +582,7 @@ fn format_verdict(verdict: Verdict) -> String {
 /// (e.g. wall time and CPU time, common in remote `CompareCommits`
 /// responses) are different series and must render as different rows
 /// (review finding on VRN-43).
-fn display_name(key: &SeriesKey) -> String {
+pub(crate) fn display_name(key: &SeriesKey) -> String {
     let name = format!("{} ({})", key.benchmark_name, key.metric_name);
     if key.parameters_json.is_empty() || key.parameters_json == "{}" {
         name
