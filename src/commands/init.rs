@@ -1,45 +1,91 @@
 //! `rafn init` — scaffold `rafn.toml` for a project.
 //!
-//! The file leaves `[backend] type` at its `auto` default, so the project
-//! works locally with no account and moves to the cloud once a credential is
-//! provided, without editing the file. It documents the settings a user is
-//! likely to change, commented out at their defaults.
+//! `--backend` picks where snapshots go. The default leaves `[backend] type`
+//! unset, at its `auto` default, so the project works locally with no account
+//! and moves to the cloud once a credential is provided, without editing the
+//! file. `--backend local` or `--backend cloud` pins it. The file documents the
+//! settings a user is likely to change, commented out at their defaults.
 
 use anyhow::{Context, Result, bail};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use crate::config::RepoConfig;
+use crate::config::{BackendType, RepoConfig};
 use crate::runner::framework;
 
-const RAFN_TOML_CONTENTS: &str = r#"# rafn: https://github.com/voron-software/rafn
-#
-# Snapshots are kept in .rafn/snapshots. When RAFN_API_KEY is set (or in GitHub
-# Actions with `id-token: write`), rafn uses the rafn cloud instead.
-#
-# [backend]
-# type = "auto"   # or "local" to never use the cloud, "cloud" to always use it
-#
-# [bench]
-# threshold = 5.0   # percent slower that counts as a regression
-"#;
+const HEADER: &str = "# rafn: https://github.com/voron-software/rafn\n#\n";
+const BENCH_SECTION: &str =
+    "\n# [bench]\n# threshold = 5.0   # percent slower that counts as a regression\n";
 const GITIGNORE_ENTRY: &str = ".rafn/snapshots";
 
 #[derive(Args, Debug)]
-pub struct InitCommand;
+pub struct InitCommand {
+    /// Where to keep snapshots
+    #[arg(long, value_enum, default_value_t = InitBackend::Auto)]
+    backend: InitBackend,
+}
+
+/// `[backend] type` for the new `rafn.toml`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum InitBackend {
+    /// Local, or the rafn cloud once a credential is set
+    Auto,
+    /// Local only; never upload
+    Local,
+    /// The rafn cloud only; needs a credential
+    Cloud,
+}
+
+impl From<InitBackend> for BackendType {
+    fn from(backend: InitBackend) -> Self {
+        match backend {
+            InitBackend::Auto => Self::Auto,
+            InitBackend::Local => Self::Local,
+            InitBackend::Cloud => Self::Cloud,
+        }
+    }
+}
 
 impl InitCommand {
     pub async fn execute(self) -> Result<()> {
-        init_in(&std::env::current_dir()?)
+        init_in(&std::env::current_dir()?, self.backend)
     }
+}
+
+/// Contents of the `rafn.toml` that `rafn init --backend <backend>` writes.
+fn rafn_toml(backend: InitBackend) -> String {
+    let backend_section = match backend {
+        InitBackend::Auto => {
+            "# Snapshots are kept in .rafn/snapshots. When RAFN_API_KEY is set (or in GitHub\n\
+             # Actions with `id-token: write`), rafn uses the rafn cloud instead.\n\
+             #\n\
+             # [backend]\n\
+             # type = \"auto\"   # or \"local\" to never use the cloud, \"cloud\" to always use it\n"
+        }
+        InitBackend::Local => {
+            "# Snapshots are kept in .rafn/snapshots and never uploaded. For the rafn\n\
+             # cloud, set type to \"auto\" or \"cloud\", then run `rafn push --all`.\n\
+             \n\
+             [backend]\n\
+             type = \"local\"\n"
+        }
+        InitBackend::Cloud => {
+            "# Results are read from the rafn cloud, which needs RAFN_API_KEY (or in\n\
+             # GitHub Actions, `id-token: write`). `rafn push` uploads them.\n\
+             \n\
+             [backend]\n\
+             type = \"cloud\"\n"
+        }
+    };
+    format!("{HEADER}{backend_section}{BENCH_SECTION}")
 }
 
 // stdout is this CLI's output contract, not debug noise — users pipe/read it
 // directly, unlike `tracing`'s log lines.
 #[allow(clippy::print_stdout)]
-fn init_in(dir: &Path) -> Result<()> {
+fn init_in(dir: &Path, backend: InitBackend) -> Result<()> {
     // Walk up the same way `RepoConfig::load` does: a `rafn.toml` in an
     // ancestor directory already governs this subdirectory, so scaffolding a
     // nested one here would silently shadow it instead of extending it.
@@ -51,9 +97,13 @@ fn init_in(dir: &Path) -> Result<()> {
     }
 
     let rafn_toml_path = dir.join("rafn.toml");
-    fs::write(&rafn_toml_path, RAFN_TOML_CONTENTS)
+    fs::write(&rafn_toml_path, rafn_toml(backend))
         .with_context(|| format!("Failed to write {}", rafn_toml_path.display()))?;
-    println!("Created rafn.toml");
+    match backend {
+        InitBackend::Auto => println!("Created rafn.toml"),
+        InitBackend::Local => println!("Created rafn.toml (backend: local)"),
+        InitBackend::Cloud => println!("Created rafn.toml (backend: cloud)"),
+    }
 
     if is_git_repo(dir) {
         if update_gitignore(dir)? {
@@ -68,12 +118,22 @@ fn init_in(dir: &Path) -> Result<()> {
         Err(err) => println!("No supported benchmarks found yet: {err:#}"),
     }
 
+    let later = match backend {
+        InitBackend::Auto => {
+            "To use the rafn cloud later: set RAFN_API_KEY and run `rafn push --all`."
+        }
+        InitBackend::Local => {
+            "To use the rafn cloud later: set type to \"auto\" in rafn.toml, set \
+             RAFN_API_KEY and run `rafn push --all`."
+        }
+        InitBackend::Cloud => "Set RAFN_API_KEY, and run `rafn push` after `rafn bench`.",
+    };
     println!(
         "\nNext:\n  \
          rafn bench    run the benchmarks and save a snapshot of this commit\n  \
          git commit    commit rafn.toml and your next change\n  \
          rafn bench    after the next commit: compare with this one\n\n\
-         To use the rafn cloud later: set RAFN_API_KEY and run `rafn push --all`."
+         {later}"
     );
     Ok(())
 }
@@ -135,34 +195,39 @@ mod tests {
     }
 
     #[test]
-    fn test_creates_rafn_toml_that_leaves_the_backend_on_auto() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        init_in(dir.path())?;
+    fn test_writes_the_chosen_backend() -> Result<()> {
+        for (backend, expected) in [
+            (InitBackend::Auto, BackendType::Auto),
+            (InitBackend::Local, BackendType::Local),
+            (InitBackend::Cloud, BackendType::Cloud),
+        ] {
+            let dir = tempfile::tempdir()?;
+            init_in(dir.path(), backend)?;
 
-        let contents = fs::read_to_string(dir.path().join("rafn.toml"))?;
-        assert_eq!(contents, RAFN_TOML_CONTENTS);
-        let parsed: RepoConfig = toml::from_str(&contents)?;
-        assert_eq!(
-            parsed.backend.backend_type,
-            crate::config::BackendType::Auto
-        );
+            let contents = fs::read_to_string(dir.path().join("rafn.toml"))?;
+            assert_eq!(contents, rafn_toml(backend));
+            let parsed: RepoConfig = toml::from_str(&contents)?;
+            assert_eq!(parsed.backend.backend_type, expected, "{backend:?}");
+        }
         Ok(())
+    }
+
+    #[test]
+    fn test_auto_leaves_the_backend_unset() {
+        assert!(!rafn_toml(InitBackend::Auto).contains("\n[backend]"));
     }
 
     #[test]
     fn test_commented_settings_parse_when_uncommented() -> Result<()> {
         // Settings are the commented lines that hold a table or a `key = value`.
-        let uncommented: String = RAFN_TOML_CONTENTS
+        let uncommented: String = rafn_toml(InitBackend::Auto)
             .lines()
             .filter_map(|line| line.strip_prefix("# "))
             .filter(|line| line.starts_with('[') || line.contains(" = "))
             .collect::<Vec<_>>()
             .join("\n");
         let parsed: RepoConfig = toml::from_str(&uncommented)?;
-        assert_eq!(
-            parsed.backend.backend_type,
-            crate::config::BackendType::Auto
-        );
+        assert_eq!(parsed.backend.backend_type, BackendType::Auto);
         assert_eq!(parsed.bench_threshold(), 5.0);
         Ok(())
     }
@@ -173,7 +238,7 @@ mod tests {
         let path = dir.path().join("rafn.toml");
         fs::write(&path, "[backend]\ntype = \"local\"\n")?;
 
-        let result = init_in(dir.path());
+        let result = init_in(dir.path(), InitBackend::Auto);
         assert!(result.is_err());
         assert_eq!(fs::read_to_string(&path)?, "[backend]\ntype = \"local\"\n");
         Ok(())
@@ -187,7 +252,7 @@ mod tests {
         let sub = root.join("a").join("b");
         fs::create_dir_all(&sub)?;
 
-        let result = init_in(&sub);
+        let result = init_in(&sub, InitBackend::Auto);
         assert!(result.is_err());
         assert!(!sub.join("rafn.toml").exists());
         Ok(())
@@ -196,7 +261,7 @@ mod tests {
     #[test]
     fn test_skips_gitignore_in_non_git_directory() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        init_in(dir.path())?;
+        init_in(dir.path(), InitBackend::Auto)?;
 
         assert!(!dir.path().join(".gitignore").exists());
         Ok(())
@@ -207,7 +272,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         git_init(dir.path())?;
 
-        init_in(dir.path())?;
+        init_in(dir.path(), InitBackend::Auto)?;
 
         let contents = fs::read_to_string(dir.path().join(".gitignore"))?;
         assert_eq!(contents, ".rafn/snapshots\n");

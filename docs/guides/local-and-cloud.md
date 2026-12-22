@@ -12,6 +12,8 @@ rafn works with no account: snapshots are kept in the project, and every command
 | `local` | Local snapshots only; `rafn push` does nothing |
 | `cloud` | The cloud only; a missing credential is an error |
 
+`rafn init --backend <type>` writes `rafn.toml` with that type; without `--backend` it leaves `type` unset, which means `auto`.
+
 `rafn bench` always saves a local snapshot and compares with local snapshots. `rafn push` always uploads to the cloud. The [authentication guide](authentication.md) covers credentials.
 
 ## Snapshots

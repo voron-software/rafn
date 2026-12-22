@@ -25,7 +25,7 @@ rafn bench        # runs the benchmarks and saves a snapshot of the current comm
 rafn bench        # compares with the earlier commit's snapshot and reports regressions
 ```
 
-Snapshots stay in `.rafn/snapshots`. `rafn trend` and `rafn compare` work on them locally. `rafn bisect` benchmarks each commit it tests and needs no snapshots. `rafn init` writes a `rafn.toml` with the settings you may want to change.
+Snapshots stay in `.rafn/snapshots`. `rafn trend` and `rafn compare` work on them locally. `rafn bisect` benchmarks each commit it tests and needs no snapshots. `rafn init` writes a `rafn.toml` with the settings you may want to change; `rafn init --backend local` also keeps snapshots local even when a credential is set.
 
 To move to the rafn cloud service for shared history and pull request comparisons, provide a credential and upload the snapshots you have:
 
