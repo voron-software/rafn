@@ -12,7 +12,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use crate::config::{BackendType, RepoConfig};
+use crate::config::RepoConfig;
 use crate::runner::framework;
 
 const HEADER: &str = "# rafn: https://github.com/voron-software/rafn\n#\n";
@@ -36,16 +36,6 @@ pub enum InitBackend {
     Local,
     /// The rafn cloud only; needs a credential
     Cloud,
-}
-
-impl From<InitBackend> for BackendType {
-    fn from(backend: InitBackend) -> Self {
-        match backend {
-            InitBackend::Auto => Self::Auto,
-            InitBackend::Local => Self::Local,
-            InitBackend::Cloud => Self::Cloud,
-        }
-    }
 }
 
 impl InitCommand {
@@ -181,6 +171,8 @@ fn update_gitignore(dir: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use anyhow::Result;
+
+    use crate::config::BackendType;
     use std::process::Command;
 
     use super::*;
