@@ -234,6 +234,31 @@ fn rafn_init_does_not_count_as_an_uncommitted_change() -> Result<()> {
 }
 
 #[test]
+fn rafn_init_backend_local_keeps_snapshots_local_with_a_credential() -> Result<()> {
+    let project = Project::new(100)?;
+    let output = project.rafn(&["init", "--backend", "local"])?;
+    ensure!(output.status.success(), "{}", describe(&output));
+    let toml = std::fs::read_to_string(project.path().join("rafn.toml"))?;
+    ensure!(toml.contains("\n[backend]\ntype = \"local\"\n"), "{toml}");
+
+    let output = project.rafn(&["bench"])?;
+    ensure!(output.status.success(), "{}", describe(&output));
+    // A credential would make `auto` read from the cloud; `local` ignores it.
+    let output = isolated(Command::new(env!("CARGO_BIN_EXE_rafn")).arg("trend"))
+        .current_dir(project.path())
+        .env("HOME", project.path())
+        .env("RAFN_API_KEY", "rk_test")
+        .output()?;
+    ensure!(output.status.success(), "{}", describe(&output));
+    ensure!(
+        String::from_utf8_lossy(&output.stdout).contains("BM_Work"),
+        "{}",
+        describe(&output)
+    );
+    Ok(())
+}
+
+#[test]
 fn rafn_init_in_a_subdirectory_does_not_count_as_an_uncommitted_change() -> Result<()> {
     let project = Project::new(100)?;
     let sub = project.path().join("suite");
