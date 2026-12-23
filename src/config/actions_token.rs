@@ -282,6 +282,10 @@ impl ActionsTokenRequest {
 fn install_crypto_provider() {
     // `Err` only means a provider is already installed, by an earlier call or
     // by another crate; that one serves just as well.
+    #[allow(
+        deprecated,
+        reason = "deprecated only for lacking post-quantum key exchange; see docs/architecture/transport-security.md"
+    )]
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
