@@ -31,6 +31,8 @@ rafn ships prebuilt binaries for five targets, including aarch64 Linux and Windo
 
 aws-lc-rs is not in the dependency tree.
 
+The cost is post-quantum key exchange, which rustls offers only with aws-lc-rs. For that reason rustls 0.23.48 deprecated `ring::default_provider`, and the call in `actions_token.rs` allows the deprecation.
+
 ## Why the OS trust store, not a bundled root list
 
 Developer laptops and CI runners behind a TLS-inspecting proxy install the proxy's CA in the OS store, and a bundled Mozilla list would reject every connection there. The two clients reach the store by different code paths:
