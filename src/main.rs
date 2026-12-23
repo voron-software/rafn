@@ -66,7 +66,7 @@ async fn main() -> ExitCode {
         // `rafn bisect` and `rafn compare` contracts need more than
         // success/failure.
         Commands::Compare(cmd) => return cmd.execute().await,
-        Commands::Bisect(cmd) => return cmd.execute(),
+        Commands::Bisect(cmd) => return cmd.execute().await,
         Commands::BisectStep(cmd) => return cmd.execute(),
         Commands::Config(cmd) => cmd.execute().await,
     };

@@ -6,7 +6,7 @@
 2. In GitHub Actions, the workflow's OIDC token, if the job has `permissions: id-token: write`. No secret is involved.
 3. Otherwise rafn stops with an error that says how to provide one.
 
-`rafn bench` and `rafn bisect` run entirely locally. With no credential and no `[backend] type`, `rafn trend` and `rafn compare` read local snapshots, so only `rafn push` needs one. `rafn push --dry-run` does not need one either, because it never contacts the service.
+`rafn bench` and `rafn bisect --good <commit>` run entirely locally. With no credential and no `[backend] type`, `rafn trend`, `rafn compare` and `rafn bisect` without `--good` read local snapshots, so only `rafn push` needs one. `rafn push --dry-run` does not need one either, because it never contacts the service.
 
 [Credential handling](../architecture/credential-handling.md) describes how this works inside rafn.
 
