@@ -39,6 +39,12 @@ criterion_group!(benches, sum);
 criterion_main!(benches);
 ```
 
+Check that it runs. This also adds Criterion to `Cargo.lock`, which has to be committed before rafn records a result:
+
+```sh
+cargo bench
+```
+
 ## 3. Record a first result
 
 ```sh
