@@ -463,7 +463,7 @@ impl StepRow {
     fn position(&self) -> Option<f64> {
         let measured = self.measured.filter(|m| m.is_finite())?;
         let span = self.bad - self.good;
-        (span != 0.0 && span.is_finite()).then(|| (measured - self.good) / span)
+        (span != 0.0 && span.is_finite()).then_some((measured - self.good) / span)
     }
 
     fn is_bad(&self) -> Option<bool> {
