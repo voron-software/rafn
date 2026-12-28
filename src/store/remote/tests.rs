@@ -517,6 +517,50 @@ async fn an_unanswered_call_times_out_and_is_not_sent_twice() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_push_is_not_sent_again_after_an_answer_that_leaves_its_fate_open() -> Result<()> {
+    // Accepts connections, reads the request and hangs up without an answer.
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let connections = Arc::new(Mutex::new(0));
+    let counter = Arc::clone(&connections);
+    let task = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            if let Ok(mut count) = counter.lock() {
+                *count += 1;
+            }
+            let _ = socket.read(&mut [0; 1024]).await;
+        }
+    });
+    assert!(pusher(&url).await?.push(vec![]).await.is_err());
+    task.abort();
+    assert_eq!(connections.lock().map(|count| *count).ok(), Some(1));
+
+    // A proxy that lost the service on the way.
+    let proxy = MockServer::start_bare_http(http::StatusCode::BAD_GATEWAY)?;
+    let error = pusher(&proxy.url())
+        .await?
+        .push(vec![])
+        .await
+        .err()
+        .context("the proxy refuses every call")?;
+    assert_unavailable(&error)?;
+    assert!(!rpc_error(&error)?.is_retryable(), "{error:#}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_connection_that_never_opened_is_tried_again() -> Result<()> {
+    let backend = pusher("http://127.0.0.1:1").await?;
+    let error = backend
+        .push(vec![])
+        .await
+        .err()
+        .context("nothing listens there")?;
+    assert!(rpc_error(&error)?.is_retryable(), "{error:#}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_unreachable_service_is_unavailable() -> Result<()> {
     let error = pusher("http://127.0.0.1:1")
         .await?
