@@ -1014,7 +1014,7 @@ mod tests {
         );
         let md = render_markdown(&report);
         assert!(
-            md.starts_with("No regressions · 0 improved · 1 unchanged · 1 added · 1 removed"),
+            md.starts_with("No regressions · 1 unchanged · 1 added · 1 removed"),
             "{md}"
         );
         assert!(md.contains("| a\\|b ("), "{md}");

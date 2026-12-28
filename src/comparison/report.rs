@@ -3,7 +3,7 @@
 use colored::Colorize;
 use tabled::{Table, Tabled};
 
-use super::{Outcome, Report, SeriesKey, Verdict, is_duration_unit, to_nanoseconds};
+use super::{Outcome, Report, SeriesKey, Summary, Verdict, is_duration_unit, to_nanoseconds};
 
 pub fn format_duration(ns: &f64) -> String {
     let v = *ns;
@@ -115,6 +115,34 @@ struct ComparedRow {
     verdict: String,
 }
 
+/// The headline counts on one line. Zero counts are left out, so the ones that
+/// matter stand out; without regressions the line says so in words.
+fn summary_line(summary: &Summary, markdown: bool) -> String {
+    let headline = match summary.regressed {
+        0 => "No regressions".to_string(),
+        n if markdown => format!("**{n} regressed**"),
+        n => format!("{n} regressed"),
+    };
+    let counts = [
+        (summary.improved, "improved"),
+        (summary.unchanged, "unchanged"),
+        (summary.added, "added"),
+        (summary.removed, "removed"),
+        (summary.unassessable, "unassessable"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, label)| format!("{count} {label}"));
+
+    let parts: Vec<String> = std::iter::once(headline).chain(counts).collect();
+    let separator = if markdown { " · " } else { ", " };
+    format!(
+        "{} (threshold {:.2}%)",
+        parts.join(separator),
+        summary.threshold_pct
+    )
+}
+
 /// Print a comparison report to stdout: a table of directly-compared series,
 /// a line per added/removed/incomparable/invalid series, and a summary line.
 // stdout is this CLI's output contract, not debug noise — users pipe/read it
@@ -172,11 +200,7 @@ pub fn print_report(report: &Report) {
     }
 
     println!();
-    let s = &report.summary;
-    println!(
-        "{} regressed, {} improved, {} unchanged, {} added, {} removed, {} unassessable (threshold {:.2}%)",
-        s.regressed, s.improved, s.unchanged, s.added, s.removed, s.unassessable, s.threshold_pct
-    );
+    println!("{}", summary_line(&report.summary, false));
 }
 
 /// Render a comparison report as GitHub-flavored Markdown, for a CI job
@@ -191,17 +215,7 @@ pub fn render_markdown(report: &Report) -> String {
     }
 
     let mut out = String::new();
-    let s = &report.summary;
-    let headline = if s.has_regressions {
-        format!("**{} regressed**", s.regressed)
-    } else {
-        "No regressions".to_string()
-    };
-    let _ = writeln!(
-        out,
-        "{headline} · {} improved · {} unchanged · {} added · {} removed · {} unassessable (threshold {:.2}%)\n",
-        s.improved, s.unchanged, s.added, s.removed, s.unassessable, s.threshold_pct
-    );
+    let _ = writeln!(out, "{}\n", summary_line(&report.summary, true));
 
     let mut table = String::new();
     let mut others = String::new();
@@ -393,5 +407,47 @@ mod tests {
         assert_ne!(regressed, improved);
 
         colored::control::unset_override();
+    }
+
+    fn summary(regressed: u32, improved: u32, unassessable: u32) -> Summary {
+        Summary {
+            regressed,
+            improved,
+            unchanged: 0,
+            added: 0,
+            removed: 0,
+            unassessable,
+            threshold_pct: 5.0,
+            has_regressions: regressed > 0,
+        }
+    }
+
+    #[test]
+    fn summary_line_leaves_out_zero_counts() {
+        let only_regressed = summary(5, 0, 0);
+        assert_eq!(
+            summary_line(&only_regressed, true),
+            "**5 regressed** (threshold 5.00%)"
+        );
+        assert_eq!(
+            summary_line(&only_regressed, false),
+            "5 regressed (threshold 5.00%)"
+        );
+        assert_eq!(
+            summary_line(&summary(1, 2, 3), true),
+            "**1 regressed** · 2 improved · 3 unassessable (threshold 5.00%)"
+        );
+    }
+
+    #[test]
+    fn summary_line_without_regressions_says_so() {
+        assert_eq!(
+            summary_line(&summary(0, 2, 0), false),
+            "No regressions, 2 improved (threshold 5.00%)"
+        );
+        assert_eq!(
+            summary_line(&summary(0, 0, 0), true),
+            "No regressions (threshold 5.00%)"
+        );
     }
 }
