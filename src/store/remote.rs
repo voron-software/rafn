@@ -6,7 +6,7 @@
 //! interprets a `Status` on its own.
 
 use anyhow::{Context, Result};
-use tonic::Status;
+use tonic::{Status, Streaming};
 
 use crate::comparison;
 use crate::config::{
@@ -16,11 +16,11 @@ use crate::proto::benchmark::timestamp_to_millis;
 use crate::proto::pb::{
     BenchmarkComparison, BenchmarkSet, CompareCommitsRequest, CompareCommitsResponse,
     ComparisonSummary, GetBenchmarkTrendRequest, GetCommitBenchmarksRequest,
-    GetRepositoryTrendsRequest, PushResultsRequest, RepositoryReference, SeriesKey, Verdict,
-    benchmark_comparison,
+    GetCommitRangeBenchmarksRequest, GetCommitRangeBenchmarksResponse, GetRepositoryTrendsRequest,
+    PushResultsRequest, RepositoryReference, SeriesKey, Verdict, benchmark_comparison,
 };
 
-use super::{Backend, TrendDataPoint, TrendQuery, require_repository};
+use super::{Backend, CommitRange, TrendDataPoint, TrendQuery, require_repository};
 use auth::RpcError;
 use channel::{Client, ServiceUrl};
 
@@ -121,6 +121,27 @@ fn repository_ref(repository: Option<&RepositoryRef>) -> Option<RepositoryRefere
     repository.map(RepositoryRef::to_proto)
 }
 
+const COMMIT_RANGE_RPC: &str = "get_commit_range_benchmarks";
+
+/// A range of commits as the service streams it, one message per commit.
+#[derive(Debug)]
+pub struct RemoteCommitRange {
+    messages: Streaming<GetCommitRangeBenchmarksResponse>,
+    /// Names the service when the stream fails partway.
+    backend: RemoteBackend,
+}
+
+impl RemoteCommitRange {
+    pub async fn next(&mut self) -> Result<Option<(String, Vec<BenchmarkSet>)>> {
+        let message = self
+            .messages
+            .message()
+            .await
+            .map_err(self.backend.rpc_error(COMMIT_RANGE_RPC))?;
+        Ok(message.map(|commit| (commit.commit_sha, commit.benchmark_sets)))
+    }
+}
+
 impl Backend for RemoteBackend {
     async fn benchmarks_for_commit(&self, commit_sha: &str) -> Result<Vec<BenchmarkSet>> {
         let mut client = self.connect().await?;
@@ -136,6 +157,26 @@ impl Backend for RemoteBackend {
             .map_err(self.rpc_error("get_commit_benchmarks"))?;
 
         Ok(response.into_inner().benchmark_sets)
+    }
+
+    async fn commit_range(&self, commits: &[String]) -> Result<CommitRange> {
+        let mut client = self.connect().await?;
+
+        let messages = client
+            .get_commit_range_benchmarks(GetCommitRangeBenchmarksRequest {
+                repository: repository_ref(self.repository.as_ref()),
+                commit_shas: commits.to_vec(),
+                metric_name: Some("wall_time".to_string()),
+                benchmark_name: None,
+            })
+            .await
+            .map_err(self.rpc_error(COMMIT_RANGE_RPC))?
+            .into_inner();
+
+        Ok(CommitRange::Remote(Box::new(RemoteCommitRange {
+            messages,
+            backend: self.clone(),
+        })))
     }
 
     async fn trend(&self, query: TrendQuery) -> Result<Vec<TrendDataPoint>> {

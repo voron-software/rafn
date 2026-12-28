@@ -34,6 +34,8 @@ use crate::proto::benchmark::timestamp_now;
 use crate::runner::framework::{self, ResultsStrategy};
 use crate::{ingest, runner};
 
+mod history;
+
 /// Resolved with `git rev-parse --git-path`, i.e. inside `.git/`.
 const STATE_DIR: &str = "rafn/bisect";
 const SESSION_FILE: &str = "session.json";
@@ -42,8 +44,9 @@ const STEPS_DIR: &str = "steps";
 
 #[derive(Args, Debug)]
 pub struct BisectCommand {
-    /// Commit or ref where performance is acceptable
-    #[arg(long, required_unless_present = "reset", conflicts_with = "reset")]
+    /// Commit or ref where performance is acceptable. When omitted, the
+    /// newest ancestor of --bad with faster stored results
+    #[arg(long, conflicts_with = "reset")]
     good: Option<String>,
 
     /// Commit or ref where the regression is present
@@ -97,11 +100,11 @@ impl From<BisectExit> for ExitCode {
 }
 
 impl BisectCommand {
-    pub fn execute(self) -> ExitCode {
+    pub async fn execute(self) -> ExitCode {
         let outcome = if self.reset {
             reset().map(|()| ExitCode::SUCCESS)
         } else {
-            self.into_request().and_then(run).map(ExitCode::from)
+            self.bisect().await.map(ExitCode::from)
         };
         outcome.unwrap_or_else(|err| {
             error!("{err:#}");
@@ -109,9 +112,13 @@ impl BisectCommand {
         })
     }
 
+    async fn bisect(self) -> Result<BisectExit> {
+        run(self.into_request()?).await
+    }
+
     fn into_request(self) -> Result<Request> {
         Ok(Request {
-            good: self.good.context("--good is required")?,
+            good: self.good,
             bad: self.bad,
             threshold: self.threshold,
             spec: MeasureSpec {
@@ -163,7 +170,8 @@ impl BisectStepCommand {
 
 #[derive(Debug)]
 struct Request {
-    good: String,
+    /// `None` picks one from stored history.
+    good: Option<String>,
     bad: String,
     threshold: Option<f64>,
     spec: MeasureSpec,
@@ -220,7 +228,7 @@ struct Plan {
     bad_measurement: Vec<SeriesMean>,
 }
 
-fn run(request: Request) -> Result<BisectExit> {
+async fn run(request: Request) -> Result<BisectExit> {
     let repo = Repo::discover()?;
     ensure!(
         !repo.bisect_in_progress()?,
@@ -236,9 +244,16 @@ fn run(request: Request) -> Result<BisectExit> {
         return Ok(BisectExit::DirtyTree);
     }
 
-    let good = repo.resolve_commit(&request.good)?;
+    let requested_good = request
+        .good
+        .as_deref()
+        .map(|good| repo.resolve_commit(good))
+        .transpose()?;
     let bad = repo.resolve_commit(&request.bad)?;
-    ensure!(good != bad, "--good and --bad resolve to the same commit");
+    ensure!(
+        requested_good.as_ref() != Some(&bad),
+        "--good and --bad resolve to the same commit"
+    );
 
     let repo_config = RepoConfig::load()?;
     let effective = EffectiveConfig::resolve(&repo_config, &Config::load()?);
@@ -257,6 +272,18 @@ fn run(request: Request) -> Result<BisectExit> {
         !session_path.exists(),
         "An interrupted rafn bisect session exists. Run `rafn bisect --reset` first."
     );
+    let good_picked = requested_good.is_none();
+    let good = match requested_good {
+        Some(good) => good,
+        None => {
+            history::pick_good(
+                &bad,
+                request.spec.benchmark_filter.as_deref(),
+                threshold_pct,
+            )
+            .await?
+        }
+    };
     if state_dir.exists() {
         std::fs::remove_dir_all(&state_dir)
             .with_context(|| format!("Failed to clear stale {}", state_dir.display()))?;
@@ -272,6 +299,7 @@ fn run(request: Request) -> Result<BisectExit> {
         state_dir: &state_dir,
         session: session.clone(),
         good,
+        good_picked,
         bad,
         threshold_pct,
         repository,
@@ -299,6 +327,8 @@ struct SessionInputs<'a> {
     state_dir: &'a Path,
     session: Session,
     good: String,
+    /// `good` came from stored history rather than from the user.
+    good_picked: bool,
     bad: String,
     threshold_pct: f64,
     repository: RepositoryRef,
@@ -311,6 +341,7 @@ fn run_session(inputs: SessionInputs<'_>) -> Result<BisectExit> {
         state_dir,
         mut session,
         good,
+        good_picked,
         bad,
         threshold_pct,
         repository,
@@ -338,8 +369,14 @@ fn run_session(inputs: SessionInputs<'_>) -> Result<BisectExit> {
         info!(
             "No regression between {good} and {bad} (threshold: {threshold_pct:.1}%) — nothing to bisect."
         );
-        if report.summary.improved > 0 {
+        if report.summary.improved > 0 && !good_picked {
             info!("--bad is faster than --good; were they swapped?");
+        }
+        if good_picked {
+            info!(
+                "Stored history suggested {good}, but this machine does not reproduce the \
+                 difference. Pass --good to try another commit."
+            );
         }
         return Ok(BisectExit::NoRegression);
     }

@@ -77,6 +77,17 @@ impl Fixture {
         Ok(fixture)
     }
 
+    /// Checks out each commit and records its results with `rafn bench`.
+    fn store_results(&self, commits: &[usize]) -> Result<()> {
+        for &i in commits {
+            self.git(&["checkout", "--quiet", &self.commits[i]])?;
+            let output = self.rafn(&["bench", "--no-fail"])?;
+            ensure!(output.status.success(), "{}", describe(&output));
+        }
+        self.git(&["checkout", "--quiet", "main"])?;
+        Ok(())
+    }
+
     fn write_session(&self, bisect: Option<(usize, usize)>) -> Result<()> {
         let bisect = match bisect {
             Some((bad, good)) => format!(
@@ -127,6 +138,10 @@ impl Fixture {
                 // Keep the developer's own rafn config from leaking in.
                 .env("HOME", self.path())
                 .env("XDG_CONFIG_HOME", self.path().join(".config"))
+                // With no credential, results are stored locally.
+                .env_remove("RAFN_API_KEY")
+                .env_remove("ACTIONS_ID_TOKEN_REQUEST_URL")
+                .env_remove("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
                 .output()?,
         )
     }
@@ -283,6 +298,85 @@ fn bad_defaults_to_head_and_stdout_holds_only_results() -> Result<()> {
     );
     assert!(!stdout.contains("Bisecting:"), "{}", describe(&output));
     fixture.assert_restored()
+}
+
+#[test]
+fn good_defaults_to_the_newest_faster_commit_in_stored_history() -> Result<()> {
+    let fixture = Fixture::new(&[
+        Some(50),
+        Some(100),
+        Some(100),
+        Some(200),
+        Some(200),
+        Some(200),
+    ])?;
+    // HEAD has no results: commit 4's stand in for them.
+    fixture.store_results(&[0, 1, 4])?;
+
+    let output = fixture.rafn(&["bisect", "--threshold", "10"])?;
+
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!("Benchmarking good commit {}", fixture.commits[1])),
+        "{}",
+        describe(&output)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains(&format!("First bad commit: {}", fixture.commits[3])),
+        "{}",
+        describe(&output)
+    );
+    fixture.assert_restored()
+}
+
+#[test]
+fn asks_for_good_when_stored_history_has_no_faster_commit() -> Result<()> {
+    let fixture = Fixture::new(&[Some(100), Some(200), Some(200)])?;
+
+    let nothing_stored = fixture.rafn(&["bisect", "--threshold", "10"])?;
+    fixture.store_results(&[1, 2])?;
+    let nothing_faster = fixture.rafn(&["bisect", "--threshold", "10"])?;
+
+    for (output, reason) in [
+        (nothing_stored, "No stored benchmark results"),
+        (nothing_faster, "faster than those of"),
+    ] {
+        assert_eq!(output.status.code(), Some(3), "{}", describe(&output));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(reason), "{}", describe(&output));
+        assert!(stderr.contains("Pass --good"), "{}", describe(&output));
+        assert!(!stderr.contains("Benchmarking"), "{}", describe(&output));
+    }
+    fixture.assert_restored()
+}
+
+#[test]
+fn a_stored_difference_this_machine_does_not_reproduce_exits_1() -> Result<()> {
+    let fixture = Fixture::new(&[Some(100), Some(200)])?;
+    fixture.store_results(&[0, 1])?;
+    // Another machine's results: the stored gap is not in the code.
+    let snapshots = fixture.path().join(".rafn/snapshots");
+    let flat = Fixture::new(&[Some(100), Some(100)])?;
+    let target = flat.path().join(".rafn/snapshots");
+    std::fs::create_dir_all(&target)?;
+    for i in 0..2 {
+        std::fs::copy(
+            snapshots.join(format!("{}.pb", fixture.commits[i])),
+            target.join(format!("{}.pb", flat.commits[i])),
+        )?;
+    }
+
+    let output = flat.rafn(&["bisect", "--threshold", "10"])?;
+
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("does not reproduce"),
+        "{}",
+        describe(&output)
+    );
+    flat.assert_restored()
 }
 
 #[test]
