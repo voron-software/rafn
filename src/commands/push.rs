@@ -13,7 +13,7 @@ use tracing::{error, info, warn};
 use crate::config::{BackendType, Config, EffectiveConfig, RepoConfig, RepositoryRef};
 use crate::env::git;
 use crate::proto::pb::BenchmarkSet;
-use crate::store;
+use crate::store::{self, remote::is_unavailable};
 
 #[derive(Args, Debug)]
 pub struct PushCommand {
@@ -84,13 +84,9 @@ impl PushCommand {
             info!("Dry run — snapshots will not be submitted.");
         }
 
-        let mut client = match &remote {
-            Some(remote) => {
-                info!("Pushing to {}", remote.endpoint());
-                Some(remote.connect_push().await?)
-            }
-            None => None,
-        };
+        if let Some(remote) = &remote {
+            info!("Pushing to {}", remote.endpoint());
+        }
 
         let mut total_submitted = 0u32;
         let mut failed_commits = Vec::new();
@@ -111,11 +107,18 @@ impl PushCommand {
                 benchmark_count
             );
 
-            if let Some(ref mut c) = client {
-                match c.submit(benchmark_sets).await {
+            if let Some(remote) = &remote {
+                match remote.push(benchmark_sets).await {
                     Ok(count) => {
                         total_submitted += count;
                         info!("Submitted snapshot for {commit} ({count} pushed)");
+                    }
+                    // Every other snapshot would wait for the same answer.
+                    Err(e) if is_unavailable(&e) => {
+                        return Err(e.context(format!(
+                            "Could not push {commit}. Snapshots not pushed yet are kept \
+                             on this machine; run `rafn push` again later"
+                        )));
                     }
                     Err(e) => {
                         error!("Error pushing {commit}: {e:#}");

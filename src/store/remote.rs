@@ -1,16 +1,20 @@
 //! Remote benchmark store backed entirely by gRPC.
 //!
-//! Every RPC goes through `channel::connect`, which owns TLS and the
-//! interceptor that authenticates the call, and every failed RPC is mapped
-//! through `auth::RpcError`. Nothing in this module builds a channel or
-//! interprets a `Status` on its own.
+//! Every RPC goes through `RemoteBackend::call`, which retries while the
+//! service is unavailable and maps a failure through `auth::RpcError`. The
+//! client comes from `channel::client`, which owns TLS, timeouts and the
+//! interceptor that authenticates the call. Nothing in this module builds a
+//! channel or interprets a `Status` on its own.
+
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use tonic::{Status, Streaming};
+use tonic::{Response, Status, Streaming};
+use tracing::warn;
 
 use crate::comparison;
 use crate::config::{
-    Credential, CredentialError, CredentialKind, CredentialSource, EffectiveConfig, RepositoryRef,
+    Credential, CredentialError, CredentialSource, EffectiveConfig, RepositoryRef,
 };
 use crate::proto::benchmark::timestamp_to_millis;
 use crate::proto::pb::{
@@ -22,10 +26,21 @@ use crate::proto::pb::{
 
 use super::{Backend, CommitRange, TrendDataPoint, TrendQuery, require_repository};
 use auth::RpcError;
-use channel::{Client, ServiceUrl};
+use channel::{CALL_TIMEOUT, Client, ServiceUrl};
 
 mod auth;
 mod channel;
+
+/// How long to wait before each further attempt at a call the service was
+/// unavailable for: enough to sit out a restart, not an outage.
+#[cfg(not(test))]
+const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+#[cfg(test)]
+const RETRY_DELAYS: [Duration; 3] = [Duration::from_millis(1); 3];
 
 #[cfg(test)]
 mod tests;
@@ -35,6 +50,15 @@ pub struct RemoteBackend {
     url: ServiceUrl,
     credential: Credential,
     repository: Option<RepositoryRef>,
+}
+
+/// Whether `error` means the service could not be reached or did not answer,
+/// so that further calls would only wait for the same.
+pub fn is_unavailable(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<RpcError>(),
+        Some(RpcError::Unavailable { .. })
+    )
 }
 
 impl RemoteBackend {
@@ -99,16 +123,45 @@ impl RemoteBackend {
         self.url.to_string()
     }
 
-    pub async fn connect_push(&self) -> Result<BenchmarkClient> {
-        Ok(BenchmarkClient {
-            inner: self.connect().await?,
-            url: self.url.clone(),
-            credential: self.credential.kind(),
-        })
+    /// Upload benchmark sets, returning how many benchmarks were stored.
+    pub async fn push(&self, benchmark_sets: Vec<BenchmarkSet>) -> Result<u32> {
+        let response = self
+            .call("push_results", |mut client| {
+                let benchmark_sets = benchmark_sets.clone();
+                async move {
+                    client
+                        .push_results(PushResultsRequest { benchmark_sets })
+                        .await
+                }
+            })
+            .await?;
+        Ok(response.benchmarks_pushed)
     }
 
-    async fn connect(&self) -> Result<Client> {
-        channel::connect(&self.url, &self.credential).await
+    /// Send one RPC, again after a pause while the service is unavailable.
+    async fn call<T, F>(&self, rpc: &'static str, send: impl Fn(Client) -> F) -> Result<T>
+    where
+        F: Future<Output = Result<Response<T>, Status>>,
+    {
+        let client = channel::client(&self.url, &self.credential)?;
+        let started = Instant::now();
+        let mut delays = RETRY_DELAYS.into_iter();
+        loop {
+            let error = match send(client.clone()).await {
+                Ok(response) => return Ok(response.into_inner()),
+                Err(status) => self.rpc_error(rpc)(status),
+            };
+            // A service that takes long to say it is unavailable has been
+            // waited for already.
+            let delay = delays
+                .next()
+                .filter(|_| error.is_retryable() && started.elapsed() < CALL_TIMEOUT);
+            let Some(delay) = delay else {
+                return Err(error.into());
+            };
+            warn!("{error}, trying again in {} s", delay.as_secs());
+            tokio::time::sleep(delay).await;
+        }
     }
 
     /// Adapter for `map_err` on an RPC result, naming the call for the error.
@@ -144,34 +197,35 @@ impl RemoteCommitRange {
 
 impl Backend for RemoteBackend {
     async fn benchmarks_for_commit(&self, commit_sha: &str) -> Result<Vec<BenchmarkSet>> {
-        let mut client = self.connect().await?;
-
-        let response = client
-            .get_commit_benchmarks(GetCommitBenchmarksRequest {
-                repository: repository_ref(self.repository.as_ref()),
-                commit_sha: commit_sha.to_string(),
-                metric_name: Some("wall_time".to_string()),
-                benchmark_name: None,
+        let request = GetCommitBenchmarksRequest {
+            repository: repository_ref(self.repository.as_ref()),
+            commit_sha: commit_sha.to_string(),
+            metric_name: Some("wall_time".to_string()),
+            benchmark_name: None,
+        };
+        let response = self
+            .call("get_commit_benchmarks", |mut client| {
+                let request = request.clone();
+                async move { client.get_commit_benchmarks(request).await }
             })
-            .await
-            .map_err(self.rpc_error("get_commit_benchmarks"))?;
+            .await?;
 
-        Ok(response.into_inner().benchmark_sets)
+        Ok(response.benchmark_sets)
     }
 
     async fn commit_range(&self, commits: &[String]) -> Result<CommitRange> {
-        let mut client = self.connect().await?;
-
-        let messages = client
-            .get_commit_range_benchmarks(GetCommitRangeBenchmarksRequest {
-                repository: repository_ref(self.repository.as_ref()),
-                commit_shas: commits.to_vec(),
-                metric_name: Some("wall_time".to_string()),
-                benchmark_name: None,
+        let request = GetCommitRangeBenchmarksRequest {
+            repository: repository_ref(self.repository.as_ref()),
+            commit_shas: commits.to_vec(),
+            metric_name: Some("wall_time".to_string()),
+            benchmark_name: None,
+        };
+        let messages = self
+            .call(COMMIT_RANGE_RPC, |mut client| {
+                let request = request.clone();
+                async move { client.get_commit_range_benchmarks(request).await }
             })
-            .await
-            .map_err(self.rpc_error(COMMIT_RANGE_RPC))?
-            .into_inner();
+            .await?;
 
         Ok(CommitRange::Remote(Box::new(RemoteCommitRange {
             messages,
@@ -180,25 +234,25 @@ impl Backend for RemoteBackend {
     }
 
     async fn trend(&self, query: TrendQuery) -> Result<Vec<TrendDataPoint>> {
-        let mut client = self.connect().await?;
-
         let mut data_points: Vec<TrendDataPoint> = if let Some(name) = query.benchmark_name {
-            let response = client
-                .get_benchmark_trend(GetBenchmarkTrendRequest {
-                    repository: repository_ref(self.repository.as_ref()),
-                    benchmark_name: name.clone(),
-                    metric_name: "wall_time".to_string(),
-                    limit: Some(query.limit),
-                    // Not yet exposed as CLI flags; `None` keeps the
-                    // all-bindings/all-branches behavior `rafn trend` has today.
-                    parameters_json: None,
-                    branch: None,
+            let request = GetBenchmarkTrendRequest {
+                repository: repository_ref(self.repository.as_ref()),
+                benchmark_name: name.clone(),
+                metric_name: "wall_time".to_string(),
+                limit: Some(query.limit),
+                // Not yet exposed as CLI flags; `None` keeps the
+                // all-bindings/all-branches behavior `rafn trend` has today.
+                parameters_json: None,
+                branch: None,
+            };
+            let response = self
+                .call("get_benchmark_trend", |mut client| {
+                    let request = request.clone();
+                    async move { client.get_benchmark_trend(request).await }
                 })
-                .await
-                .map_err(self.rpc_error("get_benchmark_trend"))?;
+                .await?;
 
             response
-                .into_inner()
                 .trend
                 .map(|trend| {
                     trend
@@ -216,17 +270,19 @@ impl Backend for RemoteBackend {
                 })
                 .unwrap_or_default()
         } else {
-            let response = client
-                .get_repository_trends(GetRepositoryTrendsRequest {
-                    repository: repository_ref(self.repository.as_ref()),
-                    metric_name: Some("wall_time".to_string()),
-                    limit: Some(query.limit),
+            let request = GetRepositoryTrendsRequest {
+                repository: repository_ref(self.repository.as_ref()),
+                metric_name: Some("wall_time".to_string()),
+                limit: Some(query.limit),
+            };
+            let response = self
+                .call("get_repository_trends", |mut client| {
+                    let request = request.clone();
+                    async move { client.get_repository_trends(request).await }
                 })
-                .await
-                .map_err(self.rpc_error("get_repository_trends"))?;
+                .await?;
 
             response
-                .into_inner()
                 .trends
                 .iter()
                 .flat_map(|trend| {
@@ -252,27 +308,28 @@ impl Backend for RemoteBackend {
         head: &str,
         threshold_pct: f64,
     ) -> Result<comparison::Report> {
-        let mut client = self.connect().await?;
-
-        let response = client
-            .compare_commits(CompareCommitsRequest {
-                repository: repository_ref(self.repository.as_ref()),
-                base_commit_sha: base.to_string(),
-                head_commit_sha: head.to_string(),
-                regression_threshold_pct: Some(threshold_pct),
+        let request = CompareCommitsRequest {
+            repository: repository_ref(self.repository.as_ref()),
+            base_commit_sha: base.to_string(),
+            head_commit_sha: head.to_string(),
+            regression_threshold_pct: Some(threshold_pct),
+        };
+        let response = self
+            .call("compare_commits", |mut client| {
+                let request = request.clone();
+                async move { client.compare_commits(request).await }
             })
             .await
-            .map_err(|status| {
+            .map_err(|error| match error.downcast_ref::<RpcError>() {
                 // The service answers NOT_FOUND when either commit has no
                 // results; its message names which one.
-                if status.code() == tonic::Code::NotFound {
-                    anyhow::Error::new(crate::store::MissingSnapshot(status.message().to_string()))
-                } else {
-                    anyhow::Error::new(self.rpc_error("compare_commits")(status))
+                Some(RpcError::Failed { status, .. }) if status.code() == tonic::Code::NotFound => {
+                    crate::store::MissingSnapshot(status.message().to_string()).into()
                 }
+                _ => error,
             })?;
 
-        report_from_proto(response.into_inner())
+        report_from_proto(response)
     }
 }
 
@@ -366,27 +423,5 @@ fn summary_from_proto(summary: ComparisonSummary) -> comparison::Summary {
         unassessable: summary.unassessable,
         threshold_pct: summary.threshold_pct,
         has_regressions: summary.has_regressions,
-    }
-}
-
-#[derive(Debug)]
-pub struct BenchmarkClient {
-    inner: Client,
-    url: ServiceUrl,
-    /// Only to word a refusal; the credential itself lives in the interceptor.
-    credential: CredentialKind,
-}
-
-impl BenchmarkClient {
-    pub async fn submit(&mut self, benchmark_sets: Vec<BenchmarkSet>) -> Result<u32> {
-        let response = self
-            .inner
-            .push_results(PushResultsRequest { benchmark_sets })
-            .await
-            .map_err(|status| {
-                RpcError::from_status(status, "push_results", &self.url, self.credential)
-            })?;
-
-        Ok(response.into_inner().benchmarks_pushed)
     }
 }

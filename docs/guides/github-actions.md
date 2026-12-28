@@ -32,6 +32,7 @@ By default (`command: auto`) the action reads the workflow's event:
 - Regressions are reported, not fatal, by default: timings on shared runners are noisy. With `fail-on-regression: true` a regression fails the job, so a required check can gate merges on it.
 - With `pr-comment: true` the action also keeps one comment on the pull request while it regresses (see [Inputs](#inputs)).
 - Otherwise the comparison never fails the step. Its Markdown table goes to the job summary; a regression adds a warning, and a base with no pushed results yet adds a notice ([exit codes](comparing-commits.md#exit-codes)).
+- A push that fails, because the Rafn API is unavailable or refused it, fails the step after the benchmarks ran, and the pull request is not compared. rafn tries again for a few seconds while the API is unavailable and waits at most a minute for an answer. Re-run the job to store that commit's results.
 - The branch is taken from the event (`GITHUB_HEAD_REF` or `GITHUB_REF_NAME`), because a pull request's checkout is a detached merge commit. A `RAFN_BRANCH` set by the workflow wins.
 - `rafn bench` records the commit's subject line, the workflow run, and on a pull request its number, title and target branch, so the run can be found by any of them. A pull request's merge commit has no useful subject, so none is recorded for it.
 - Without `id-token: write` or an `api-key`, the action benchmarks and warns instead of pushing.
@@ -52,6 +53,10 @@ To run benchmarks only on some pull requests, such as ones with a label, gate th
 | `api-key` | empty | An API key, exported as `RAFN_API_KEY` only when non-empty. See [Authentication](authentication.md). |
 
 The `path` output is the path of the installed `rafn` executable.
+
+## Long logs
+
+`rafn bench` shows the benchmark's own output as it arrives. After 20 lines in a row that differ only in their numbers, as from a program that logs every request, it hides the rest and prints how many there were. Set `RUST_LOG=debug` to see them all.
 
 ## Criterion results and caches
 

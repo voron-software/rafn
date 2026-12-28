@@ -159,6 +159,8 @@ expect_eq "broken bench: nothing pushed" "${CALLS}" "bench --no-fail -- | branch
 
 invoke FAKE_RC_push=4
 expect_eq "push failure: fails the step" "${RC}" "4"
+expect_has "push failure: says the benchmarks ran" "${OUT}" "::error title=rafn::The benchmarks ran, but their results could not be pushed"
+expect_has "push failure: is in the summary" "${SUMMARY}" "results not pushed"
 
 # --- single command (previous behaviour) -----------------------------------
 invoke INPUT_COMMAND=bench INPUT_ARGS="--no-fail -- --workspace"

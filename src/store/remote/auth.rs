@@ -95,6 +95,15 @@ pub enum RpcError {
         credential: CredentialKind,
     },
 
+    /// The service could not be reached or did not answer in time. Nothing is
+    /// wrong with the request or the credential.
+    #[error("the rafn API at {endpoint} is not available right now")]
+    Unavailable {
+        endpoint: String,
+        #[source]
+        status: Status,
+    },
+
     /// Anything else. The status stays reachable as the error source: it is
     /// shown by `{:#}` (which is how the CLI prints errors) but not by the
     /// default `Display`, so detail such as internal server messages stays out
@@ -109,6 +118,12 @@ pub enum RpcError {
 }
 
 impl RpcError {
+    /// Whether to send the same request again. Not after a timeout: the
+    /// service may still be working on it, and a push stored twice stays twice.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::Unavailable { status, .. } if status.code() == Code::Unavailable)
+    }
+
     pub fn from_status(
         status: Status,
         rpc: &'static str,
@@ -138,6 +153,11 @@ impl RpcError {
                 message,
                 credential,
             },
+            // tonic reports its own timeout as `Cancelled`; nothing else in
+            // the CLI cancels a call.
+            Code::Unavailable | Code::DeadlineExceeded | Code::Cancelled => {
+                Self::Unavailable { endpoint, status }
+            }
             _ => Self::Failed {
                 rpc,
                 endpoint,
@@ -408,7 +428,6 @@ mod tests {
     fn other_statuses_keep_the_generic_treatment() -> Result<()> {
         for status in [
             Status::internal("boom"),
-            Status::unavailable("down"),
             Status::resource_exhausted("slow down"),
             Status::not_found("nope"),
         ] {

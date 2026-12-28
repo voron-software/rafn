@@ -102,7 +102,13 @@ run_auto() {
     return 0
   fi
 
-  "${RAFN_PATH}" push
+  local rc=0
+  "${RAFN_PATH}" push || rc=$?
+  if ((rc != 0)); then
+    error "The benchmarks ran, but their results could not be pushed to Rafn; the job log says why. Re-run the job to try again."
+    summary "### Rafn: results not pushed" "" "The benchmarks ran, but their results could not be pushed; see the job log." ""
+    return "${rc}"
+  fi
 
   if [[ "${is_pr}" == "true" ]]; then
     compare_with_base
