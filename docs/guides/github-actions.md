@@ -47,8 +47,8 @@ To run benchmarks only on some pull requests, such as ones with a label, gate th
 | `version` | the action's release | Crate version to install, such as `0.2.0`, or `latest`. When the action is referenced by a release tag (`@v0.2.0`), that release is installed; a branch or SHA reference installs the newest release. `latest` is looked up from rafn's GitHub releases when the step runs. |
 | `working-directory` | the workspace root | Directory to run rafn in, such as `crates/foo` or `benchmarks/app` in a monorepo. |
 | `api-url` | empty | The Rafn API URL, exported as `RAFN_BACKEND__CLOUD__API_URL` when non-empty. |
-| `fail-on-regression` | `false` | `true` fails the job when a pull request's benchmarks regress against its base. A base without pushed results, or a comparison that could not run, never fails it. |
-| `pr-comment` | `false` | `true` keeps one comment on a pull request from this repository: created when its benchmarks regress against the base, updated on later pushes, including to say a regression is gone. A pull request that never regresses gets no comment. Needs `permissions: pull-requests: write`; without it the action warns and carries on. |
+| `fail-on-regression` | `false` | Not in 0.2.0. `true` fails the job when a pull request's benchmarks regress against its base. A base without pushed results, or a comparison that could not run, never fails it. |
+| `pr-comment` | `false` | Not in 0.2.0. `true` keeps one comment on a pull request from this repository: created when its benchmarks regress against the base, updated on later pushes, including to say a regression is gone. A pull request that never regresses gets no comment. Needs `permissions: pull-requests: write`; without it the action warns and carries on. |
 | `api-key` | empty | An API key, exported as `RAFN_API_KEY` only when non-empty. See [Authentication](authentication.md). |
 
 The `path` output is the path of the installed `rafn` executable.
