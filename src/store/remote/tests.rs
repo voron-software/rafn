@@ -1,13 +1,14 @@
 //! End-to-end tests of the remote backend against an in-process gRPC server.
 //!
 //! The generated code is client-only (`no_server` in `buf.gen.yaml`), so the
-//! mock hand-rolls just enough of a tonic service to answer every unary RPC
+//! mock hand-rolls just enough of a tonic service to answer every RPC
 //! and to record the metadata each call arrived with. That makes the wire
 //! contract (credentials and version on every RPC) a test, not a convention.
 
 use std::convert::Infallible;
 use std::env::VarError;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
@@ -17,8 +18,9 @@ use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tonic::body::Body;
+use tonic::codegen::tokio_stream::{self, Stream};
 use tonic::codegen::{BoxFuture, Service, http};
-use tonic::server::{Grpc, NamedService, UnaryService};
+use tonic::server::{Grpc, NamedService, ServerStreamingService, UnaryService};
 use tonic::transport::Server;
 use tonic::transport::server::TcpIncoming;
 use tonic::{Request, Response};
@@ -69,7 +71,7 @@ impl NamedService for MockService {
     const NAME: &'static str = "rafn.v1.BenchmarkService";
 }
 
-/// One unary call: records the metadata, then replies with `response` or the
+/// One call: records the metadata, then replies with `response` or the
 /// configured failure.
 struct Handler<Resp> {
     service: MockService,
@@ -77,11 +79,8 @@ struct Handler<Resp> {
     response: Resp,
 }
 
-impl<Req, Resp: Clone> UnaryService<Req> for Handler<Resp> {
-    type Response = Resp;
-    type Future = std::future::Ready<Result<Response<Resp>, Status>>;
-
-    fn call(&mut self, request: Request<Req>) -> Self::Future {
+impl<Resp: Clone> Handler<Resp> {
+    fn answer<Req>(&self, request: &Request<Req>) -> Result<Response<Resp>, Status> {
         let header = |name: &str| {
             request
                 .metadata()
@@ -97,11 +96,36 @@ impl<Req, Resp: Clone> UnaryService<Req> for Handler<Resp> {
             });
         }
 
-        std::future::ready(match &self.service.reply {
+        match &self.service.reply {
             Reply::Failure(status) => Err(status.clone()),
             // `route` answers these before a handler exists.
             Reply::Success | Reply::BareHttp(_) => Ok(Response::new(self.response.clone())),
-        })
+        }
+    }
+}
+
+impl<Req, Resp: Clone> UnaryService<Req> for Handler<Resp> {
+    type Response = Resp;
+    type Future = std::future::Ready<Result<Response<Resp>, Status>>;
+
+    fn call(&mut self, request: Request<Req>) -> Self::Future {
+        std::future::ready(self.answer(&request))
+    }
+}
+
+/// Streams the items of `response`.
+impl<Req, Item> ServerStreamingService<Req> for Handler<Vec<Result<Item, Status>>>
+where
+    Item: Clone + Send + 'static,
+{
+    type Response = Item;
+    type ResponseStream = Pin<Box<dyn Stream<Item = Result<Item, Status>> + Send>>;
+    type Future = std::future::Ready<Result<Response<Self::ResponseStream>, Status>>;
+
+    fn call(&mut self, request: Request<Req>) -> Self::Future {
+        std::future::ready(self.answer(&request).map(|response| {
+            response.map(|items| Box::pin(tokio_stream::iter(items)) as Self::ResponseStream)
+        }))
     }
 }
 
@@ -160,6 +184,19 @@ impl MockService {
                     "GetCommitBenchmarks",
                     GetCommitBenchmarksResponse::default(),
                 )
+                .await
+            }
+            "GetCommitRangeBenchmarks" => {
+                let handler = Handler {
+                    service: self,
+                    rpc: "GetCommitRangeBenchmarks",
+                    response: range_messages(),
+                };
+                Grpc::new(ProstCodec::<
+                    GetCommitRangeBenchmarksResponse,
+                    GetCommitRangeBenchmarksRequest,
+                >::default())
+                .server_streaming(handler, request)
                 .await
             }
             "GetBenchmarkTrend" => {
@@ -265,6 +302,21 @@ impl Drop for MockServer {
     }
 }
 
+/// Two commits, then a failure partway through the range.
+fn range_messages() -> Vec<Result<GetCommitRangeBenchmarksResponse, Status>> {
+    let commit = |sha: &str| {
+        Ok(GetCommitRangeBenchmarksResponse {
+            commit_sha: sha.to_string(),
+            benchmark_sets: vec![BenchmarkSet::default()],
+        })
+    };
+    vec![
+        commit("a"),
+        commit("c"),
+        Err(Status::internal("internal error")),
+    ]
+}
+
 fn repository() -> RepositoryRef {
     RepositoryRef {
         forge: "github.com".to_string(),
@@ -333,6 +385,15 @@ async fn call_every_rpc(endpoint: &str) -> Result<Vec<(&'static str, Result<()>)
             reader.benchmarks_for_commit("abc").await.map(drop),
         ),
         (
+            "commit range",
+            // A refusal can arrive with the first message instead of the call.
+            async {
+                let mut range = reader.commit_range(&["abc".to_string()]).await?;
+                range.next().await.map(drop)
+            }
+            .await,
+        ),
+        (
             "trend",
             reader.trend(trend_query(Some("foo"))).await.map(drop),
         ),
@@ -365,6 +426,7 @@ async fn every_rpc_carries_the_key_and_client_version() -> Result<()> {
         [
             "PushResults",
             "GetCommitBenchmarks",
+            "GetCommitRangeBenchmarks",
             "GetBenchmarkTrend",
             "GetRepositoryTrends",
             "CompareCommits",
@@ -384,6 +446,23 @@ async fn every_rpc_carries_the_key_and_client_version() -> Result<()> {
             call.rpc
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_range_is_read_with_one_request() -> Result<()> {
+    let server = MockServer::start(None)?;
+    let commits = ["a", "b", "c", "d"].map(str::to_string);
+
+    let mut range = reader(&server.url()).await?.commit_range(&commits).await?;
+    for expected in ["a", "c"] {
+        let (commit, sets) = range.next().await?.context("the range ended early")?;
+        assert_eq!((commit.as_str(), sets.len()), (expected, 1));
+    }
+    let error = range.next().await.err().context("the stream should fail")?;
+    rpc_error(&error)?;
+
+    assert_eq!(server.seen()?.len(), 1);
     Ok(())
 }
 

@@ -208,6 +208,41 @@ pub mod benchmark_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        /** Get the benchmark sets recorded at each commit of a range. Sends one message
+ per commit, in the order requested, and none for a commit without results.
+ A client that has found what it needs can stop reading.
+*/
+        pub async fn get_commit_range_benchmarks(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetCommitRangeBenchmarksRequest>,
+        ) -> std::result::Result<
+            tonic::Response<
+                tonic::codec::Streaming<super::GetCommitRangeBenchmarksResponse>,
+            >,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/rafn.v1.BenchmarkService/GetCommitRangeBenchmarks",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "rafn.v1.BenchmarkService",
+                        "GetCommitRangeBenchmarks",
+                    ),
+                );
+            self.inner.server_streaming(req, path, codec).await
+        }
         /** Compare benchmark results between two commits in a repository, classified
  against a regression threshold.
 */

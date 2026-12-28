@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use prost::Message;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -13,7 +13,7 @@ use crate::proto::benchmark::{
 };
 use crate::proto::pb::{BenchmarkSet, PushResultsRequest};
 
-use super::{Backend, TrendDataPoint, TrendQuery};
+use super::{Backend, CommitRange, TrendDataPoint, TrendQuery};
 
 const SNAPSHOTS_DIR: &str = ".rafn/snapshots";
 
@@ -132,6 +132,13 @@ impl Backend for LocalBackend {
                 "No local snapshot found for commit '{commit_sha}'. \
                  Run `rafn bench` on that commit first."
             )))
+        })
+    }
+
+    async fn commit_range(&self, commits: &[String]) -> Result<CommitRange> {
+        Ok(CommitRange::Local {
+            backend: self.clone(),
+            commits: VecDeque::from(commits.to_vec()),
         })
     }
 

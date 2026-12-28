@@ -11,10 +11,10 @@ use tracing::info;
 use super::{average_runs, filter_series};
 use crate::comparison::{self, SeriesMean};
 use crate::env::git;
-use crate::store::{self, Backend, MissingSnapshot};
+use crate::proto::pb::BenchmarkSet;
+use crate::store::{self, Backend};
 
-/// How many first-parent commits are searched. Each one costs a request with
-/// the cloud backend.
+/// How many first-parent commits are searched.
 const SEARCH_LIMIT: usize = 200;
 
 /// The newest first-parent ancestor of `bad` whose stored results are faster
@@ -87,9 +87,10 @@ async fn search(
     benchmark_filter: Option<&str>,
     threshold_pct: f64,
 ) -> Result<Pick> {
-    let mut reference: Option<(&String, Vec<SeriesMean>)> = None;
-    for commit in history {
-        let series = stored_series(backend, commit, benchmark_filter).await?;
+    let mut reference: Option<(String, Vec<SeriesMean>)> = None;
+    let mut stored = backend.commit_range(history).await?;
+    while let Some((commit, sets)) = stored.next().await? {
+        let series = commit_series(&sets, benchmark_filter);
         if series.is_empty() {
             continue;
         }
@@ -102,38 +103,26 @@ async fn search(
             .has_regressions
         {
             return Ok(Pick::Found {
-                good: commit.clone(),
-                reference: (*reference_commit).clone(),
+                good: commit,
+                reference: reference_commit.clone(),
             });
         }
     }
     Ok(match reference {
-        Some((commit, _)) => Pick::NothingFaster {
-            reference: commit.clone(),
-        },
+        Some((reference, _)) => Pick::NothingFaster { reference },
         None => Pick::NoResults,
     })
 }
 
-/// The means stored for `commit`, averaged over its runs. Empty when it has
-/// no stored results.
-async fn stored_series(
-    backend: &impl Backend,
-    commit: &str,
-    benchmark_filter: Option<&str>,
-) -> Result<Vec<SeriesMean>> {
-    let sets = match backend.benchmarks_for_commit(commit).await {
-        Ok(sets) => sets,
-        Err(err) if err.is::<MissingSnapshot>() => return Ok(Vec::new()),
-        Err(err) => return Err(err),
-    };
-    let mut series = filter_series(comparison::series::flatten_series(&sets), benchmark_filter);
+/// The means of one commit's stored results, averaged over its runs.
+fn commit_series(sets: &[BenchmarkSet], benchmark_filter: Option<&str>) -> Vec<SeriesMean> {
+    let mut series = filter_series(comparison::series::flatten_series(sets), benchmark_filter);
     // Runs of one commit may name different branches, which would keep them
     // apart when averaging.
     for s in &mut series {
         s.key.branch.clear();
     }
-    Ok(average_runs(vec![series]))
+    average_runs(vec![series])
 }
 
 #[cfg(test)]
@@ -141,7 +130,6 @@ mod tests {
     use super::*;
     use crate::config::RepositoryRef;
     use crate::proto::benchmark::{benchmark_record, benchmark_set, metric_statistics};
-    use crate::proto::pb::BenchmarkSet;
     use crate::store::LocalBackend;
 
     fn run_on(branch: &str, benchmarks: &[(&str, f64)]) -> BenchmarkSet {

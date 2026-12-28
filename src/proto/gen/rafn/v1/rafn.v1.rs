@@ -595,6 +595,36 @@ pub struct GetCommitBenchmarksResponse {
     #[prost(message, repeated, tag="1")]
     pub benchmark_sets: ::prost::alloc::vec::Vec<BenchmarkSet>,
 }
+/// Request for the benchmark sets recorded at each commit of a range.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetCommitRangeBenchmarksRequest {
+    /// Repository to query.
+    #[prost(message, optional, tag="1")]
+    pub repository: ::core::option::Option<RepositoryReference>,
+    /// The commits of the range, at most 1000, in the order to return them. The
+    /// service has no git history, so the client lists them, for example with
+    /// `git rev-list`.
+    /// Each must be the full SHA (40 or 64 lowercase hex digits): abbreviated
+    /// hashes and refs are rejected with INVALID_ARGUMENT, so resolve them first.
+    #[prost(string, repeated, tag="2")]
+    pub commit_shas: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Optional metric name filter. When unset, all metrics are returned.
+    #[prost(string, optional, tag="3")]
+    pub metric_name: ::core::option::Option<::prost::alloc::string::String>,
+    /// Optional exact benchmark name filter. When unset, all benchmarks are returned.
+    #[prost(string, optional, tag="4")]
+    pub benchmark_name: ::core::option::Option<::prost::alloc::string::String>,
+}
+/// The benchmark sets recorded at one commit of the range.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetCommitRangeBenchmarksResponse {
+    /// Full SHA of the commit.
+    #[prost(string, tag="1")]
+    pub commit_sha: ::prost::alloc::string::String,
+    /// One BenchmarkSet per (run, metric) recorded at the commit. Never empty.
+    #[prost(message, repeated, tag="2")]
+    pub benchmark_sets: ::prost::alloc::vec::Vec<BenchmarkSet>,
+}
 /// Identifies one benchmark series in a comparison. `branch` is carried for
 /// display only; it is not part of series identity (see
 /// `CompareCommitsRequest`'s docs).

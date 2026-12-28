@@ -11,9 +11,11 @@ use crate::comparison;
 use crate::config::{Config, EffectiveConfig, RepoConfig, RepositoryRef, Storage};
 use crate::proto::pb::BenchmarkSet;
 
+pub mod commit_range;
 pub mod local;
 pub mod remote;
 
+pub use commit_range::CommitRange;
 pub use local::LocalBackend;
 pub use remote::RemoteBackend;
 
@@ -49,6 +51,9 @@ pub struct TrendDataPoint {
 
 pub(crate) trait Backend {
     async fn benchmarks_for_commit(&self, commit_sha: &str) -> Result<Vec<BenchmarkSet>>;
+    /// The stored results of `commits`, in that order. One request, however
+    /// many commits.
+    async fn commit_range(&self, commits: &[String]) -> Result<CommitRange>;
     async fn trend(&self, query: TrendQuery) -> Result<Vec<TrendDataPoint>>;
     async fn compare_commits(
         &self,
@@ -82,6 +87,13 @@ impl Backend for SelectedBackend {
         match self {
             Self::Local(backend) => backend.benchmarks_for_commit(commit_sha).await,
             Self::Remote(backend) => backend.benchmarks_for_commit(commit_sha).await,
+        }
+    }
+
+    async fn commit_range(&self, commits: &[String]) -> Result<CommitRange> {
+        match self {
+            Self::Local(backend) => backend.commit_range(commits).await,
+            Self::Remote(backend) => backend.commit_range(commits).await,
         }
     }
 
