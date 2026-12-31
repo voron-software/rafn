@@ -106,6 +106,8 @@ jobs:
       id-token: write
       # The action comments on a pull request whose benchmarks regress.
       pull-requests: write
+      # The action reports the comparison as a check on the pull request.
+      checks: write
     env:
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
@@ -137,6 +139,7 @@ jobs:
         with:
           args: --workspace --no-fail-fast
           pr-comment: true
+          pr-check: true
           api-url: ${{ vars.RAFN_API_URL }}
 
   action:
@@ -159,6 +162,9 @@ jobs:
 
       - name: Test the comment script
         run: node tests/action/comment_test.js
+
+      - name: Test the check script
+        run: node tests/action/check_test.js
 
       # End to end through action.yml on the example project, whose rafn.toml
       # selects the local backend, so nothing reaches the Rafn API.

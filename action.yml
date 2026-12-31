@@ -50,6 +50,15 @@ inputs:
       carries on.
     required: false
     default: "false"
+  pr-check:
+    description: >-
+      true reports the comparison with the base as a check of its own on a pull
+      request from this repository, with the counts as its title and the table
+      as its details. A regression is neutral, or a failure with
+      fail-on-regression. Needs `permissions: checks: write`; without it the
+      action warns and carries on.
+    required: false
+    default: "false"
   api-key:
     description: >-
       rafn API key, passed to the command as RAFN_API_KEY. Optional when the
@@ -119,4 +128,20 @@ runs:
       with:
         script: |
           const { run } = require(`${process.env.ACTION_DIR}/action/comment.js`);
+          await run({ github, context, core });
+
+    - name: Report the comparison as a check
+      if: ${{ !cancelled() && inputs.pr-check == 'true' && steps.run.outputs.compare-status != '' }}
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        COMPARE_STATUS: ${{ steps.run.outputs.compare-status }}
+        COMPARE_FILE: ${{ steps.run.outputs.compare-file }}
+        COMPARE_HEAD: ${{ steps.run.outputs.compare-head }}
+        COMPARE_BASE: ${{ steps.run.outputs.compare-base }}
+        FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      with:
+        script: |
+          const { run } = require(`${process.env.ACTION_DIR}/action/check.js`);
           await run({ github, context, core });
