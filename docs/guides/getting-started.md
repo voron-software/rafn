@@ -8,7 +8,7 @@ This guide adds rafn to a Rust project that uses [Criterion](https://crates.io/c
 cargo binstall rafn   # or: brew install voron-software/tap/rafn
 ```
 
-The [README](../../README.md#installation) lists the other package managers.
+[Installation](installation.md) lists the other package managers and direct downloads.
 
 ## 2. Have a benchmark
 

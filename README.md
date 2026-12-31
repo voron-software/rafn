@@ -15,6 +15,8 @@ A benchmark run in CI shows numbers for one commit, not whether a change made th
 | cargo-binstall | `cargo binstall rafn` |
 | cargo install | `cargo install rafn` |
 
+[Installation](https://github.com/voron-software/rafn/blob/main/docs/guides/installation.md) covers `uv`, `pipx`, running with `uvx` or `npx` without installing, and direct downloads.
+
 ## Quickstart
 
 From the directory of a project that uses one of the supported frameworks. No account or configuration is needed:
@@ -38,7 +40,7 @@ rafn push --all
 
 ## Documentation
 
-Guides for authentication, the GitHub Action, bisecting and the framework examples, and the architecture docs, are in the [documentation index](https://github.com/voron-software/rafn/blob/main/docs/README.md).
+Guides for installation, authentication, the GitHub Action, bisecting and the framework examples, and the architecture docs, are in the [documentation index](https://github.com/voron-software/rafn/blob/main/docs/README.md).
 
 ## Contributing and license
 
