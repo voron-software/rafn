@@ -9,8 +9,9 @@
 
 const fs = require("fs");
 
-// GitHub refuses a longer summary.
-const MAX_SUMMARY = 65535;
+// GitHub refuses a longer summary. It counts UTF-8 bytes, and the verdicts hold
+// emoji.
+const MAX_SUMMARY_BYTES = 65535;
 
 function short(sha) {
   return (sha || "").slice(0, 12);
@@ -44,13 +45,14 @@ function summary({ status, head, base, table, runUrl }) {
   const heading = `\`${short(head)}\` vs base \`${short(base)}\` ([workflow run](${runUrl}))`;
   const compared = status === "ok" || status === "regressed";
   const text = compared ? `${heading}\n\n${table.trim()}\n` : `${heading}\n`;
-  if (text.length <= MAX_SUMMARY) {
+  const bytes = Buffer.from(text);
+  if (bytes.length <= MAX_SUMMARY_BYTES) {
     return text;
   }
   // Cut between lines, so the last table row shown is a whole one.
   const note = "\n\nThe table is cut here; the job summary of the workflow run has all of it.\n";
-  const kept = text.slice(0, MAX_SUMMARY - note.length);
-  return kept.slice(0, kept.lastIndexOf("\n")) + note;
+  const kept = bytes.subarray(0, MAX_SUMMARY_BYTES - Buffer.byteLength(note));
+  return kept.subarray(0, kept.lastIndexOf("\n")).toString() + note;
 }
 
 async function run({ github, context, core, env = process.env }) {
@@ -89,4 +91,4 @@ async function run({ github, context, core, env = process.env }) {
   }
 }
 
-module.exports = { run, MAX_SUMMARY };
+module.exports = { run, MAX_SUMMARY_BYTES };

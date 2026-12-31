@@ -4,7 +4,7 @@ const assert = require("assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { run, MAX_SUMMARY } = require("../../action/check.js");
+const { run, MAX_SUMMARY_BYTES } = require("../../action/check.js");
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rafn-"));
 const HEADER = "| Benchmark | Change |\n| --- | --- |\n";
@@ -91,10 +91,11 @@ const regressed = `**2 regressed** · 18 unchanged (threshold 5.00%)\n\n${HEADER
   });
 
   await test("a table over GitHub's limit is cut after a whole row", async () => {
-    const row = "| some/long/benchmark/name | +1.0% |\n";
+    const row = "| some/bench | +9.0% | ❌ regressed |\n";
     const { created } = await check(env("ok", `No regressions\n\n${HEADER}${row.repeat(3000)}`));
     const { summary } = created.output;
-    assert.ok(summary.length <= MAX_SUMMARY, `${summary.length}`);
+    const bytes = Buffer.byteLength(summary);
+    assert.ok(bytes <= MAX_SUMMARY_BYTES, `${bytes} bytes`);
     assert.ok(summary.includes(`${row}\nThe table is cut here`));
   });
 
