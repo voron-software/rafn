@@ -1,0 +1,24 @@
+name: check e2e
+on:
+  push:
+    branches: [pr-check-e2e]
+permissions:
+  contents: read
+  checks: write
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: printf '**1 regressed** · 1 unchanged (threshold 5.00%%)\n\n| Benchmark | Change |\n| --- | --- |\n| parse | +42%% |\n' > "$RUNNER_TEMP/table.md"
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { run } = require(`${process.env.GITHUB_WORKSPACE}/action/check.js`);
+            const pr = { payload: { pull_request: { head: { sha: context.sha } } }, repo: context.repo, serverUrl: context.serverUrl, runId: context.runId };
+            const base = { COMPARE_FILE: `${process.env.RUNNER_TEMP}/table.md`, COMPARE_HEAD: context.sha, COMPARE_BASE: context.sha };
+            for (const [dir, status, gate] of [["neutral", "regressed", "false"], ["gated", "regressed", "true"], ["ok", "ok", "false"], ["no-base", "no-base", "true"]])
+              core.info(await run({ github, context: pr, core, env: { ...base, COMPARE_STATUS: status, FAIL_ON_REGRESSION: gate, WORKING_DIRECTORY: dir } }));
