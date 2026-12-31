@@ -53,6 +53,26 @@ rafn push
 
 The key is read only from the environment, never from `rafn.toml` or `~/.config/rafn/config.toml`, so it cannot be committed by accident.
 
+### Create a key
+
+An admin of the GitHub organization creates keys in the Rafn web app, on the **API keys** page. For a personal account, that is its owner.
+
+1. Select **New key** and name it after the place that will use it, such as `ci` or `laptop`.
+2. Copy the key. It is shown only once; the service stores a hash and cannot show it again.
+3. Store it as a secret, for example the GitHub Actions secret `RAFN_API_KEY`.
+
+A key belongs to the organization, not to the person who created it. It can read all of the organization's results and upload new ones, but it cannot create or revoke keys. It does not expire. One key per place means that replacing one does not affect the others.
+
+### Replace or revoke a key
+
+The page lists the active keys by their first characters and name. **Revoke** stops a key from the next request on, so to replace one without failed runs:
+
+1. Create the new key.
+2. Update the secret everywhere the old key is used.
+3. Revoke the old key.
+
+If a key may have leaked, revoke it first. A lost key cannot be recovered, only replaced.
+
 ## Plain HTTP
 
 The API key and the OIDC token are sent as bearer tokens with every request, so the API URL must be `https://`. Plain `http://` is accepted only for loopback hosts (`localhost`, `127.0.0.0/8`, `[::1]`) such as a local development server. rafn refuses any other `http://` URL rather than send a credential unencrypted.
