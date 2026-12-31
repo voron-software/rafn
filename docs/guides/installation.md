@@ -48,15 +48,15 @@ On Linux, with the archive's name from the table:
 ```sh
 archive=rafn-x86_64-unknown-linux-gnu.tar.gz
 url=https://github.com/voron-software/rafn/releases/latest/download
-curl -fsSLO "$url/$archive"
-curl -fsSLO "$url/rafn-checksums.txt"
-sha256sum --check --ignore-missing rafn-checksums.txt
-tar -xzf "$archive"
-mkdir -p ~/.local/bin
-mv rafn ~/.local/bin/
+curl -fsSLO "$url/$archive" &&
+  curl -fsSLO "$url/rafn-checksums.txt" &&
+  sha256sum --check --ignore-missing rafn-checksums.txt &&
+  tar -xzf "$archive" &&
+  mkdir -p ~/.local/bin &&
+  mv rafn ~/.local/bin/
 ```
 
-`~/.local/bin` has to be on the `PATH`. On macOS, check with `shasum -a 256 --check --ignore-missing rafn-checksums.txt`. For a fixed version, replace `latest/download` with `download/v0.2.0`.
+Nothing is installed if a download or the checksum check fails. `~/.local/bin` has to be on the `PATH`. On macOS, use `shasum -a 256` in place of `sha256sum`. For a fixed version, replace `latest/download` with `download/v0.2.0`.
 
 On Windows, in PowerShell:
 
@@ -66,8 +66,11 @@ $url = "https://github.com/voron-software/rafn/releases/latest/download"
 Invoke-WebRequest "$url/$archive" -OutFile $archive
 Invoke-WebRequest "$url/rafn-checksums.txt" -OutFile rafn-checksums.txt
 $expected = (Select-String -Path rafn-checksums.txt -SimpleMatch $archive).Line.Split(" ")[0]
-if ((Get-FileHash $archive).Hash -ne $expected) { throw "checksum mismatch" }
-Expand-Archive $archive -DestinationPath "$HOME\rafn"
+if ((Get-FileHash $archive).Hash -eq $expected) {
+    Expand-Archive $archive -DestinationPath "$HOME\rafn"
+} else {
+    Write-Error "checksum mismatch"
+}
 ```
 
 Then add `%USERPROFILE%\rafn` to the `PATH`.
