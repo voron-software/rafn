@@ -2,6 +2,7 @@
 //! and authentication are applied identically to every RPC.
 
 use std::fmt;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use thiserror::Error;
@@ -120,15 +121,30 @@ impl fmt::Display for ServiceUrl {
     }
 }
 
-/// Connect to `url` and return a client that sends `credential` on every call.
+/// How long to wait for a connection, TLS included.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long to wait for the answer to one call; a streamed answer only has to
+/// start in time. Longer than the service itself works on a read (30 s), so
+/// only a service that is not answering runs into it.
+#[cfg(not(test))]
+pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(test)]
+pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// A client for `url` that sends `credential` on every call. The first call
+/// opens the connection, so a service that cannot be reached is an
+/// `UNAVAILABLE` status of that call.
 ///
 /// A resolved credential is required by the signature, so a missing one is
 /// caught by whoever resolves it, before any socket is opened.
-pub async fn connect(url: &ServiceUrl, credential: &Credential) -> Result<Client> {
+pub fn client(url: &ServiceUrl, credential: &Credential) -> Result<Client> {
     let interceptor = AuthInterceptor::new(credential)?;
 
     let mut endpoint = Endpoint::from_shared(url.normalized.clone())
-        .with_context(|| format!("Invalid API URL {url}"))?;
+        .with_context(|| format!("Invalid API URL {url}"))?
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(CALL_TIMEOUT);
 
     if url.transport() == Transport::Tls {
         // Native roots rather than the bundled webpki set: a CLI runs on
@@ -143,13 +159,8 @@ pub async fn connect(url: &ServiceUrl, credential: &Credential) -> Result<Client
             .with_context(|| format!("Failed to configure TLS for {url}"))?;
     }
 
-    let channel = endpoint
-        .connect()
-        .await
-        .with_context(|| format!("Failed to connect to gRPC service at {url}"))?;
-
     Ok(BenchmarkServiceClient::with_interceptor(
-        channel,
+        endpoint.connect_lazy(),
         interceptor,
     ))
 }

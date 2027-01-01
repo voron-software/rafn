@@ -5,8 +5,8 @@
 //!
 //! A std `TcpListener` plays GitHub's token endpoint and records what it is
 //! asked. The API URL points at a closed loopback port, so a run that got
-//! as far as connecting to the service fails with "Failed to connect", which
-//! is how these tests tell "authenticated, then the service was unreachable"
+//! as far as connecting to the service fails with "is not available right now",
+//! which is how these tests tell "authenticated, then the service was unreachable"
 //! from "stopped for want of a credential".
 #![cfg(unix)]
 
@@ -171,7 +171,7 @@ fn the_runners_token_variables_authenticate_a_cloud_command() -> Result<()> {
     // Authenticated, then failed only because the API URL is unreachable.
     assert!(!output.status.success());
     let log = stderr(&output);
-    assert!(log.contains("Failed to connect"), "{log}");
+    assert!(log.contains("is not available right now"), "{log}");
 
     let heads = server.heads()?;
     assert_eq!(heads.len(), 1, "{heads:?}");
@@ -210,7 +210,7 @@ fn an_api_key_in_the_environment_wins_and_no_token_is_requested() -> Result<()> 
     )?;
 
     let log = stderr(&output);
-    assert!(log.contains("Failed to connect"), "{log}");
+    assert!(log.contains("is not available right now"), "{log}");
     assert!(server.heads()?.is_empty());
     assert!(!log.contains(API_KEY), "{log}");
     Ok(())
@@ -275,7 +275,7 @@ fn github_actions_without_id_token_permission_says_how_to_grant_it() -> Result<(
     assert!(!output.status.success());
     let log = stderr(&output);
     assert!(log.contains("permissions: id-token: write"), "{log}");
-    assert!(!log.contains("Failed to connect"), "{log}");
+    assert!(!log.contains("is not available right now"), "{log}");
     Ok(())
 }
 
@@ -288,6 +288,6 @@ fn outside_github_actions_a_missing_key_is_reported() -> Result<()> {
     assert!(!output.status.success());
     let log = stderr(&output);
     assert!(log.contains("RAFN_API_KEY is not set"), "{log}");
-    assert!(!log.contains("Failed to connect"), "{log}");
+    assert!(!log.contains("is not available right now"), "{log}");
     Ok(())
 }

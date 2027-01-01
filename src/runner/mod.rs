@@ -1,13 +1,15 @@
 //! Running benchmarks: which framework a project uses and the commands
 //! that run it ([`framework`]), and running those commands.
 
+mod echo;
 pub mod framework;
 
 use anyhow::{Context, Result};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, ExitStatus, Stdio};
 use tracing::{Level, enabled, error};
 
+use echo::RepeatFilter;
 use framework::ProcessCommand;
 
 /// Result of running a benchmark command.
@@ -39,39 +41,8 @@ pub fn run_benchmark(command: &ProcessCommand) -> Result<RunResult> {
         .take()
         .context("child stderr pipe missing despite Stdio::piped()")?;
 
-    // Stream stdout in a separate thread.
-    let stdout_handle = std::thread::spawn(move || {
-        let reader = BufReader::new(stdout_pipe);
-        let mut captured = String::new();
-        for line in reader.lines() {
-            match line {
-                Ok(line) => {
-                    echo_child_line(&line);
-                    captured.push_str(&line);
-                    captured.push('\n');
-                }
-                Err(_) => break,
-            }
-        }
-        captured
-    });
-
-    // Stream stderr in a separate thread.
-    let stderr_handle = std::thread::spawn(move || {
-        let reader = BufReader::new(stderr_pipe);
-        let mut captured = String::new();
-        for line in reader.lines() {
-            match line {
-                Ok(line) => {
-                    echo_child_line(&line);
-                    captured.push_str(&line);
-                    captured.push('\n');
-                }
-                Err(_) => break,
-            }
-        }
-        captured
-    });
+    let stdout_handle = std::thread::spawn(move || relay(stdout_pipe));
+    let stderr_handle = std::thread::spawn(move || relay(stderr_pipe));
 
     let status = child.wait().context("Failed to wait for child process")?;
     let stdout = stdout_handle.join().unwrap_or_default();
@@ -82,6 +53,41 @@ pub fn run_benchmark(command: &ProcessCommand) -> Result<RunResult> {
         stdout,
         stderr,
     })
+}
+
+/// Echo the child's output as it arrives, less floods of similar lines (see
+/// [`echo`]), and return all of it.
+fn relay(pipe: impl Read) -> String {
+    let mut captured = String::new();
+    let mut filter = RepeatFilter::default();
+    // Everything is shown when asked for with `RUST_LOG=debug`.
+    let show_all = enabled!(Level::DEBUG);
+    for line in BufReader::new(pipe).lines() {
+        let Ok(line) = line else { break };
+        let verdict = filter.next(&line);
+        if show_all {
+            echo_child_line(&line);
+        } else {
+            echo_hidden(verdict.hidden_before);
+            if verdict.show {
+                echo_child_line(&line);
+            }
+        }
+        captured.push_str(&line);
+        captured.push('\n');
+    }
+    if !show_all {
+        echo_hidden(filter.hidden());
+    }
+    captured
+}
+
+fn echo_hidden(count: usize) {
+    if count > 0 {
+        echo_child_line(&format!(
+            "[rafn: {count} more lines like these hidden; RUST_LOG=debug shows them]"
+        ));
+    }
 }
 
 /// Show one line of the benchmark's own output as it printed it, without a
@@ -142,6 +148,20 @@ mod tests {
         assert!(result.exit_status.success());
         assert_eq!(result.stdout, "to-stdout\n");
         assert_eq!(result.stderr, "to-stderr\n");
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_lines_are_still_captured() -> Result<()> {
+        let tmp = TempDir::new()?;
+        let command = shell_command(
+            "for i in $(seq 1 500); do echo line $i; done",
+            tmp.path().to_path_buf(),
+        );
+
+        let result = run_benchmark(&command)?;
+
+        assert_eq!(result.stdout.lines().count(), 500);
         Ok(())
     }
 

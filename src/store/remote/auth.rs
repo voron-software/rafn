@@ -1,10 +1,12 @@
 //! Attaching credentials to outgoing RPCs, and turning the server's
 //! credential/entitlement refusals into errors a user can act on.
 
+use std::error::Error as _;
+
 use thiserror::Error;
 use tonic::metadata::{Ascii, MetadataValue};
 use tonic::service::Interceptor;
-use tonic::{Code, Request, Status};
+use tonic::{Code, ConnectError, Request, Status};
 
 use super::channel::ServiceUrl;
 use crate::config::{Credential, CredentialError, CredentialKind};
@@ -95,6 +97,15 @@ pub enum RpcError {
         credential: CredentialKind,
     },
 
+    /// The service could not be reached or did not answer in time. Nothing is
+    /// wrong with the request or the credential.
+    #[error("the rafn API at {endpoint} is not available right now")]
+    Unavailable {
+        endpoint: String,
+        #[source]
+        status: Status,
+    },
+
     /// Anything else. The status stays reachable as the error source: it is
     /// shown by `{:#}` (which is how the CLI prints errors) but not by the
     /// default `Display`, so detail such as internal server messages stays out
@@ -109,6 +120,33 @@ pub enum RpcError {
 }
 
 impl RpcError {
+    /// Whether to send the same request again: only if it was never sent, or
+    /// was answered `UNAVAILABLE`, which the service promises to mean that a
+    /// push stored nothing. After a timeout, a lost connection or a proxy's
+    /// bare HTTP error the service may have done the work, and a push stored
+    /// twice stays twice.
+    pub fn is_retryable(&self) -> bool {
+        let Self::Unavailable { status, .. } = self else {
+            return false;
+        };
+        if status.code() != Code::Unavailable {
+            return false;
+        }
+        // A source means the client made the status, from a transport error.
+        let Some(mut error) = status.source() else {
+            return !status.message().starts_with(TONIC_INFERRED_STATUS_PREFIX);
+        };
+        loop {
+            if error.is::<ConnectError>() {
+                return true;
+            }
+            match error.source() {
+                Some(source) => error = source,
+                None => return false,
+            }
+        }
+    }
+
     pub fn from_status(
         status: Status,
         rpc: &'static str,
@@ -138,6 +176,11 @@ impl RpcError {
                 message,
                 credential,
             },
+            // tonic reports its own timeout as `Cancelled`; nothing else in
+            // the CLI cancels a call.
+            Code::Unavailable | Code::DeadlineExceeded | Code::Cancelled => {
+                Self::Unavailable { endpoint, status }
+            }
             _ => Self::Failed {
                 rpc,
                 endpoint,
@@ -408,7 +451,6 @@ mod tests {
     fn other_statuses_keep_the_generic_treatment() -> Result<()> {
         for status in [
             Status::internal("boom"),
-            Status::unavailable("down"),
             Status::resource_exhausted("slow down"),
             Status::not_found("nope"),
         ] {

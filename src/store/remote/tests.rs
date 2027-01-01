@@ -59,6 +59,10 @@ enum Reply {
     /// A bare HTTP error with no `grpc-status` at all, as a proxy, WAF or
     /// IAM-gated Cloud Run front end sends before the request reaches rafn.
     BareHttp(http::StatusCode),
+    /// `UNAVAILABLE` for the first calls, then success.
+    UnavailableFor(usize),
+    /// No answer at all.
+    Hang,
 }
 
 #[derive(Clone)]
@@ -80,6 +84,10 @@ struct Handler<Resp> {
 }
 
 impl<Resp: Clone> Handler<Resp> {
+    fn seen_calls(&self) -> usize {
+        self.service.seen.lock().map_or(0, |seen| seen.len())
+    }
+
     fn answer<Req>(&self, request: &Request<Req>) -> Result<Response<Resp>, Status> {
         let header = |name: &str| {
             request
@@ -98,8 +106,14 @@ impl<Resp: Clone> Handler<Resp> {
 
         match &self.service.reply {
             Reply::Failure(status) => Err(status.clone()),
+            Reply::UnavailableFor(calls) if self.seen_calls() <= *calls => {
+                Err(Status::unavailable("try again later"))
+            }
+            Reply::UnavailableFor(_) => Ok(Response::new(self.response.clone())),
             // `route` answers these before a handler exists.
-            Reply::Success | Reply::BareHttp(_) => Ok(Response::new(self.response.clone())),
+            Reply::Success | Reply::BareHttp(_) | Reply::Hang => {
+                Ok(Response::new(self.response.clone()))
+            }
         }
     }
 }
@@ -159,6 +173,17 @@ impl MockService {
                 http::HeaderValue::from_static("text/html"),
             );
             return response;
+        }
+
+        if let Reply::Hang = self.reply {
+            if let Ok(mut seen) = self.seen.lock() {
+                seen.push(Seen {
+                    rpc: "Hang",
+                    authorization: None,
+                    client_version: None,
+                });
+            }
+            std::future::pending::<()>().await;
         }
 
         let method = request
@@ -376,10 +401,7 @@ async fn call_every_rpc(endpoint: &str) -> Result<Vec<(&'static str, Result<()>)
     let pusher = pusher(endpoint).await?;
 
     Ok(vec![
-        (
-            "push",
-            async { pusher.connect_push().await?.submit(vec![]).await.map(drop) }.await,
-        ),
+        ("push", pusher.push(vec![]).await.map(drop)),
         (
             "commit",
             reader.benchmarks_for_commit("abc").await.map(drop),
@@ -447,6 +469,106 @@ async fn every_rpc_carries_the_key_and_client_version() -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn assert_unavailable(error: &anyhow::Error) -> Result<()> {
+    assert!(
+        matches!(rpc_error(error)?, RpcError::Unavailable { .. }),
+        "{error:#}"
+    );
+    assert!(is_unavailable(error));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_call_is_sent_again_until_the_service_is_back() -> Result<()> {
+    let server = MockServer::start_with(Reply::UnavailableFor(2))?;
+    pusher(&server.url()).await?.push(vec![]).await?;
+    assert_eq!(server.seen()?.len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_outage_is_given_up_on_after_a_few_attempts() -> Result<()> {
+    let server = MockServer::start(Some(Status::unavailable("no database")))?;
+    let results = call_every_rpc(&server.url()).await?;
+    let calls = results.len();
+    for (name, result) in results {
+        let error = result.err().with_context(|| format!("{name} succeeded"))?;
+        assert_unavailable(&error)?;
+        assert!(format!("{error:#}").contains("no database"), "{error:#}");
+    }
+    assert_eq!(server.seen()?.len(), calls * (1 + RETRY_DELAYS.len()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unanswered_call_times_out_and_is_not_sent_twice() -> Result<()> {
+    let server = MockServer::start_with(Reply::Hang)?;
+    let error = pusher(&server.url())
+        .await?
+        .push(vec![])
+        .await
+        .err()
+        .context("the push should time out")?;
+    assert_unavailable(&error)?;
+    assert_eq!(server.seen()?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_push_is_not_sent_again_after_an_answer_that_leaves_its_fate_open() -> Result<()> {
+    // Accepts connections, reads the request and hangs up without an answer.
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let connections = Arc::new(Mutex::new(0));
+    let counter = Arc::clone(&connections);
+    let task = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            if let Ok(mut count) = counter.lock() {
+                *count += 1;
+            }
+            let _ = socket.read(&mut [0; 1024]).await;
+        }
+    });
+    assert!(pusher(&url).await?.push(vec![]).await.is_err());
+    task.abort();
+    assert_eq!(connections.lock().map(|count| *count).ok(), Some(1));
+
+    // A proxy that lost the service on the way.
+    let proxy = MockServer::start_bare_http(http::StatusCode::BAD_GATEWAY)?;
+    let error = pusher(&proxy.url())
+        .await?
+        .push(vec![])
+        .await
+        .err()
+        .context("the proxy refuses every call")?;
+    assert_unavailable(&error)?;
+    assert!(!rpc_error(&error)?.is_retryable(), "{error:#}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_connection_that_never_opened_is_tried_again() -> Result<()> {
+    let backend = pusher("http://127.0.0.1:1").await?;
+    let error = backend
+        .push(vec![])
+        .await
+        .err()
+        .context("nothing listens there")?;
+    assert!(rpc_error(&error)?.is_retryable(), "{error:#}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreachable_service_is_unavailable() -> Result<()> {
+    let error = pusher("http://127.0.0.1:1")
+        .await?
+        .push(vec![])
+        .await
+        .err()
+        .context("nothing listens there")?;
+    assert_unavailable(&error)
 }
 
 #[tokio::test]
@@ -628,7 +750,7 @@ async fn an_actions_token_is_fetched_once_and_carried_on_every_rpc() -> Result<(
     reader.trend(trend_query(Some("foo"))).await?;
     reader.trend(trend_query(None)).await?;
     reader.compare_commits("a", "b", 5.0).await?;
-    reader.connect_push().await?.submit(vec![]).await?;
+    reader.push(vec![]).await?;
 
     // The CLI is short-lived and the token lasts minutes, so one request
     // serves every RPC, however many it makes.
@@ -740,9 +862,7 @@ async fn a_rejected_actions_token_is_not_blamed_on_the_api_key() -> Result<()> {
     ];
     errors.push(
         backend
-            .connect_push()
-            .await?
-            .submit(vec![])
+            .push(vec![])
             .await
             .err()
             .context("push RPC should fail")?,
